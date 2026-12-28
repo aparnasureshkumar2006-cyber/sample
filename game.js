@@ -51,6 +51,18 @@
       hullTop: '#3b151e',
       hullBottom: '#16070b',
       barOffsetY: 30,
+      weapon: {
+        fireCooldown: 1.9,
+        chargeTime: 0.35,
+        projectileSpeed: 310,
+        projectileRadius: 6,
+        damage: 12,
+        burstCount: 1,
+        spreadAngle: 0,
+        muzzleOffset: 20,
+        maxBounces: 2,
+        lifetime: 6.5,
+      },
     },
     warden: {
       id: 'warden',
@@ -65,6 +77,18 @@
       hullTop: '#3a2012',
       hullBottom: '#160a05',
       barOffsetY: 39,
+      weapon: {
+        fireCooldown: 2.55,
+        chargeTime: 0.48,
+        projectileSpeed: 250,
+        projectileRadius: 8,
+        damage: 18,
+        burstCount: 2,
+        spreadAngle: 0.14,
+        muzzleOffset: 26,
+        maxBounces: 2,
+        lifetime: 7.5,
+      },
     },
     viper: {
       id: 'viper',
@@ -79,7 +103,29 @@
       hullTop: '#37280e',
       hullBottom: '#160f04',
       barOffsetY: 26,
+      weapon: {
+        fireCooldown: 1.45,
+        chargeTime: 0.28,
+        projectileSpeed: 375,
+        projectileRadius: 5,
+        damage: 9,
+        burstCount: 1,
+        spreadAngle: 0,
+        muzzleOffset: 19,
+        maxBounces: 2,
+        lifetime: 5.5,
+      },
     },
+  };
+
+  /**
+   * Scales enemy fire intervals cleanly across sectors 1–4.
+   */
+  const LEVEL_FIRE_RATE_MULTIPLIER = {
+    1: 1.0,
+    2: 0.9,
+    3: 0.82,
+    4: 0.74,
   };
 
   /**
@@ -156,6 +202,13 @@
       separationPadding: 20,
       spawnDuration: 0.45,
       preferredMinDistance: 150,
+      showHitbox: false,
+    },
+    projectiles: {
+      wallMargin: 4,
+      maxActive: 64,
+      trailLength: 11,
+      maxEffects: 140,
       showHitbox: false,
     },
     palette: {
@@ -995,7 +1048,12 @@
 
       this.trail = [];
       this.trailTimer = 0;
+      this.hitFlash = 0;
       this.isInitialized = false;
+    }
+
+    triggerHitFeedback() {
+      this.hitFlash = 1;
     }
 
     setTheme(accentKey) {
@@ -1016,6 +1074,7 @@
       this.pitch = 0;
       this.speedRatio = 0;
       this.moveBlend = 0;
+      this.hitFlash = 0;
       this.trail.length = 0;
       this.clampToArena(metrics);
       this.isInitialized = true;
@@ -1093,6 +1152,10 @@
 
       // Ring spins gently while idle and faster during movement.
       this.ringAngle += dt * (0.65 + this.moveBlend * 2.2);
+
+      if (this.hitFlash > 0) {
+        this.hitFlash = Math.max(0, this.hitFlash - dt * 4.2);
+      }
 
       this.updateTrail(dt, speed);
     }
@@ -1250,6 +1313,23 @@
       this.drawHeadVisor(ctx, corePulse);
 
       ctx.restore();
+
+      // Brief impact feedback ripple when struck by an enemy projectile.
+      if (this.hitFlash > 0) {
+        ctx.save();
+        const rippleR = this.radius + 4 + (1 - this.hitFlash) * 20;
+        ctx.strokeStyle = rgba([251, 113, 133], this.hitFlash * 0.85);
+        ctx.lineWidth = 2.4 * this.hitFlash;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, rippleR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = rgba([255, 241, 242], this.hitFlash * 0.25);
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius * 0.96, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
 
       // 5. Optional debug hitbox visualization (controlled by CONFIG.player.showHitbox).
       if (cfg.showHitbox) {
@@ -1494,6 +1574,16 @@
       this.spawnDelay = spawnIndex * 0.08;
       this.hitFlash = 0;
       this.recoil = 0;
+
+      // Weapon cooldown & telegraph charge state.
+      this.fireRateScale = 1;
+      this.fireTimer = spec.weapon.fireCooldown * (0.55 + spawnIndex * 0.22);
+      this.chargeProgress = 0;
+    }
+
+    setFireRateScale(scale) {
+      this.fireRateScale = scale;
+      this.fireTimer = Math.min(this.fireTimer, this.spec.weapon.fireCooldown * scale * 0.95);
     }
 
     setAnchorFromMetrics(metrics) {
@@ -1545,7 +1635,7 @@
       return Math.hypot(this.x - px, this.y - py);
     }
 
-    update(dt, player, neighbors, metrics) {
+    update(dt, player, neighbors, metrics, projectileManager) {
       if (!this.isAlive) return;
 
       this.animTime += dt;
@@ -1631,6 +1721,69 @@
         const targetAngle = Math.atan2(player.y - this.y, player.x - this.x);
         this.angle = lerpAngle(this.angle, targetAngle, Math.min(1, dt * this.spec.turnSpeed));
       }
+
+      // 5. Weapon charging telegraph & firing toward the player.
+      if (player && projectileManager && this.spawnProgress >= 1) {
+        const w = this.spec.weapon;
+        this.fireTimer -= dt;
+
+        if (this.fireTimer <= w.chargeTime && this.fireTimer > 0) {
+          this.chargeProgress = 1 - this.fireTimer / w.chargeTime;
+        } else if (this.fireTimer <= 0) {
+          this.fireAtPlayer(player, projectileManager);
+          const jitter = 0.88 + Math.random() * 0.24;
+          this.fireTimer = w.fireCooldown * this.fireRateScale * jitter;
+          this.chargeProgress = 0;
+        } else {
+          this.chargeProgress = 0;
+        }
+      } else {
+        this.chargeProgress = 0;
+      }
+    }
+
+    fireAtPlayer(player, projectileManager) {
+      const w = this.spec.weapon;
+      const baseAngle = Math.atan2(player.y - this.y, player.x - this.x);
+      const cosA = Math.cos(this.angle);
+      const sinA = Math.sin(this.angle);
+
+      for (let i = 0; i < w.burstCount; i += 1) {
+        const spreadOffset =
+          w.burstCount === 1
+            ? 0
+            : ((i / (w.burstCount - 1)) - 0.5) * 2 * w.spreadAngle;
+        const shotAngle = baseAngle + spreadOffset;
+        const dirX = Math.cos(shotAngle);
+        const dirY = Math.sin(shotAngle);
+
+        let muzzleX = this.x + cosA * w.muzzleOffset;
+        let muzzleY = this.y + sinA * w.muzzleOffset;
+
+        // Offset twin barrels laterally for the heavy bastion unit.
+        if (this.type === 'warden' && w.burstCount === 2) {
+          const lateral = i === 0 ? -12 : 12;
+          muzzleX += -sinA * lateral;
+          muzzleY += cosA * lateral;
+        }
+
+        projectileManager.spawn({
+          x: muzzleX,
+          y: muzzleY,
+          dirX,
+          dirY,
+          speed: w.projectileSpeed,
+          radius: w.projectileRadius,
+          damage: w.damage,
+          maxBounces: w.maxBounces,
+          lifetime: w.lifetime,
+          ownerType: this.type,
+          primaryRgb: this.spec.primaryRgb,
+          secondaryRgb: this.spec.secondaryRgb,
+        });
+      }
+
+      this.recoil = Math.min(7, this.recoil + (this.type === 'warden' ? 5.5 : 3.5));
     }
 
     render(ctx) {
@@ -1689,6 +1842,11 @@
         this.drawDroneSprite(ctx, pulse);
       }
 
+      // Crisp muzzle charge telegraph right before launching a projectile.
+      if (this.chargeProgress > 0) {
+        this.drawMuzzleCharge(ctx);
+      }
+
       // Crisp white-crimson flash overlay on damage.
       if (this.hitFlash > 0) {
         ctx.fillStyle = rgba([255, 241, 242], this.hitFlash * 0.55);
@@ -1714,6 +1872,29 @@
         ctx.setLineDash([]);
         ctx.restore();
       }
+    }
+
+    drawMuzzleCharge(ctx) {
+      const c = this.chargeProgress;
+      const w = this.spec.weapon;
+      const offsets = this.type === 'warden' ? [-12, 12] : [0];
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < offsets.length; i += 1) {
+        const mx = w.muzzleOffset;
+        const my = offsets[i];
+        const r = (3.5 + c * 7.5);
+        const grad = ctx.createRadialGradient(mx, my, 0.5, mx, my, r);
+        grad.addColorStop(0, rgba([255, 251, 235], 0.92 * c));
+        grad.addColorStop(0.45, rgba(this.spec.primaryRgb, 0.72 * c));
+        grad.addColorStop(1, rgba(this.spec.secondaryRgb, 0));
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(mx, my, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     drawEnemyExhaust(ctx, x, halfWidth, length, pulse) {
@@ -1975,6 +2156,440 @@
   }
 
   /**
+   * Glowing energy projectile launched by enemies. Moves along a normalized
+   * direction at a constant speed, leaves a plasma trail, and ricochets cleanly
+   * off the chamfered arena walls so it never leaves the arena frame.
+   */
+  class Projectile {
+    constructor(options) {
+      this.x = options.x;
+      this.y = options.y;
+      this.speed = options.speed;
+      this.radius = options.radius;
+      this.damage = options.damage;
+      this.ownerType = options.ownerType || 'drone';
+
+      this.primaryRgb = options.primaryRgb || [239, 68, 68];
+      this.secondaryRgb = options.secondaryRgb || [251, 146, 60];
+
+      this.dirX = 0;
+      this.dirY = 1;
+      this.vx = 0;
+      this.vy = 0;
+      this.angle = 0;
+      this.setDirection(options.dirX, options.dirY, options.speed);
+
+      this.age = 0;
+      this.lifetime = options.lifetime || 6.5;
+      this.bounces = 0;
+      this.maxBounces = typeof options.maxBounces === 'number' ? options.maxBounces : 2;
+      this.isAlive = true;
+
+      this.trail = [{ x: this.x, y: this.y }];
+    }
+
+    setDirection(dx, dy, speed = this.speed) {
+      const len = Math.hypot(dx, dy) || 1;
+      this.dirX = dx / len;
+      this.dirY = dy / len;
+      this.speed = speed;
+      this.vx = this.dirX * this.speed;
+      this.vy = this.dirY * this.speed;
+      this.angle = Math.atan2(this.dirY, this.dirX);
+    }
+
+    getCollider() {
+      return {
+        type: 'circle',
+        x: this.x,
+        y: this.y,
+        radius: this.radius,
+      };
+    }
+
+    intersectsCircle(cx, cy, cr) {
+      const dx = this.x - cx;
+      const dy = this.y - cy;
+      const combined = this.radius + cr;
+      return dx * dx + dy * dy <= combined * combined;
+    }
+
+    intersectsRect(rx, ry, rw, rh) {
+      const closestX = Math.max(rx, Math.min(this.x, rx + rw));
+      const closestY = Math.max(ry, Math.min(this.y, ry + rh));
+      const dx = this.x - closestX;
+      const dy = this.y - closestY;
+      return dx * dx + dy * dy <= this.radius * this.radius;
+    }
+
+    update(dt, metrics, onWallBounce, onExpire) {
+      if (!this.isAlive) return;
+
+      this.age += dt;
+      if (this.age >= this.lifetime) {
+        this.isAlive = false;
+        if (onExpire) onExpire(this);
+        return;
+      }
+
+      // Record position for the glowing plasma tail before advancing.
+      this.trail.push({ x: this.x, y: this.y });
+      if (this.trail.length > CONFIG.projectiles.trailLength) {
+        this.trail.shift();
+      }
+
+      this.x += this.vx * dt;
+      this.y += this.vy * dt;
+
+      const hitWall = this.constrainToArena(metrics);
+      if (hitWall) {
+        this.bounces += 1;
+        if (this.bounces > this.maxBounces) {
+          this.isAlive = false;
+          if (onExpire) onExpire(this);
+        } else if (onWallBounce) {
+          onWallBounce(this, hitWall.nx, hitWall.ny);
+        }
+      }
+    }
+
+    /**
+     * Reflects velocity cleanly off all four straight walls and the four
+     * 45-degree chamfered corners so projectiles stay strictly inside the arena.
+     */
+    constrainToArena(metrics) {
+      if (!metrics) return null;
+
+      const pad = this.radius + CONFIG.projectiles.wallMargin;
+      const minX = metrics.frameX + pad;
+      const maxX = metrics.frameX + metrics.frameWidth - pad;
+      const minY = metrics.frameY + pad;
+      const maxY = metrics.frameY + metrics.frameHeight - pad;
+
+      let bounced = null;
+
+      if (this.x < minX) {
+        this.x = minX;
+        if (this.vx < 0) {
+          this.vx = -this.vx;
+          bounced = { nx: 1, ny: 0 };
+        }
+      } else if (this.x > maxX) {
+        this.x = maxX;
+        if (this.vx > 0) {
+          this.vx = -this.vx;
+          bounced = { nx: -1, ny: 0 };
+        }
+      }
+
+      if (this.y < minY) {
+        this.y = minY;
+        if (this.vy < 0) {
+          this.vy = -this.vy;
+          bounced = { nx: 0, ny: 1 };
+        }
+      } else if (this.y > maxY) {
+        this.y = maxY;
+        if (this.vy > 0) {
+          this.vy = -this.vy;
+          bounced = { nx: 0, ny: -1 };
+        }
+      }
+
+      // Check the four 45-degree chamfered corners.
+      const chamfer = Math.min(
+        CONFIG.arena.chamferSize,
+        metrics.frameWidth * 0.25,
+        metrics.frameHeight * 0.25
+      );
+      const offsetLimit = chamfer + pad * Math.SQRT2;
+      const right = metrics.frameX + metrics.frameWidth;
+      const bottom = metrics.frameY + metrics.frameHeight;
+
+      const corners = [
+        { ox: this.x - metrics.frameX, oy: this.y - metrics.frameY, nx: 1, ny: 1 },
+        { ox: right - this.x, oy: this.y - metrics.frameY, nx: -1, ny: 1 },
+        { ox: right - this.x, oy: bottom - this.y, nx: -1, ny: -1 },
+        { ox: this.x - metrics.frameX, oy: bottom - this.y, nx: 1, ny: -1 },
+      ];
+
+      for (let i = 0; i < corners.length; i += 1) {
+        const corner = corners[i];
+        const sum = corner.ox + corner.oy;
+        if (sum < offsetLimit) {
+          const push = (offsetLimit - sum) * 0.5;
+          this.x += corner.nx * push;
+          this.y += corner.ny * push;
+
+          const unx = corner.nx * Math.SQRT1_2;
+          const uny = corner.ny * Math.SQRT1_2;
+          const dot = this.vx * unx + this.vy * uny;
+          if (dot < 0) {
+            this.vx -= 2 * dot * unx;
+            this.vy -= 2 * dot * uny;
+            bounced = { nx: unx, ny: uny };
+          }
+        }
+      }
+
+      if (bounced) {
+        this.setDirection(this.vx, this.vy, this.speed);
+      }
+
+      return bounced;
+    }
+
+    render(ctx) {
+      if (!this.isAlive) return;
+
+      const remaining = this.lifetime - this.age;
+      const fadeOut = remaining < 0.55 ? Math.max(0, remaining / 0.55) : 1;
+      const pulse = 0.86 + 0.14 * Math.sin(this.age * 24);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = fadeOut;
+
+      // 1. Luminous energy ribbon trail.
+      if (this.trail.length >= 2) {
+        ctx.lineCap = 'round';
+        for (let i = 1; i < this.trail.length; i += 1) {
+          const prev = this.trail[i - 1];
+          const curr = this.trail[i];
+          const t = i / this.trail.length;
+          ctx.strokeStyle = rgba(this.primaryRgb, t * 0.52);
+          ctx.lineWidth = this.radius * 1.55 * t;
+          ctx.beginPath();
+          ctx.moveTo(prev.x, prev.y);
+          ctx.lineTo(curr.x, curr.y);
+          ctx.stroke();
+        }
+        // Connect last trail sample smoothly to live head position.
+        const last = this.trail[this.trail.length - 1];
+        ctx.strokeStyle = rgba(this.secondaryRgb, 0.65);
+        ctx.lineWidth = this.radius * 1.4;
+        ctx.beginPath();
+        ctx.moveTo(last.x, last.y);
+        ctx.lineTo(this.x, this.y);
+        ctx.stroke();
+      }
+
+      // 2. Outer plasma halo.
+      const haloRadius = this.radius * 3.1 * pulse;
+      const haloGrad = ctx.createRadialGradient(this.x, this.y, 0.5, this.x, this.y, haloRadius);
+      haloGrad.addColorStop(0, rgba(this.secondaryRgb, 0.72));
+      haloGrad.addColorStop(0.42, rgba(this.primaryRgb, 0.34));
+      haloGrad.addColorStop(1, rgba(this.primaryRgb, 0));
+      ctx.fillStyle = haloGrad;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, haloRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 3. Directional energy core (elongated bolt for drone/viper, orb for warden).
+      ctx.save();
+      ctx.translate(this.x, this.y);
+      ctx.rotate(this.angle);
+
+      const stretchX = this.ownerType === 'warden' ? 1.15 : 1.55;
+      const stretchY = this.ownerType === 'warden' ? 1.0 : 0.78;
+      ctx.scale(stretchX, stretchY);
+
+      ctx.fillStyle = rgba(this.primaryRgb, 0.96);
+      ctx.beginPath();
+      ctx.arc(0, 0, this.radius * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#fffbeb';
+      ctx.beginPath();
+      ctx.arc(this.radius * 0.12, 0, this.radius * 0.52 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+      ctx.restore();
+
+      // Optional debug hitbox overlay.
+      if (CONFIG.projectiles.showHitbox) {
+        ctx.save();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  /**
+   * Manages active enemy projectiles, player collision checks, arena containment,
+   * and impact/muzzle/ricochet visual effects.
+   */
+  class ProjectileManager {
+    constructor(callbacks = {}) {
+      this.callbacks = callbacks;
+      this.projectiles = [];
+      this.sparks = [];
+      this.rings = [];
+    }
+
+    spawn(options) {
+      if (this.projectiles.length >= CONFIG.projectiles.maxActive) {
+        this.projectiles.shift();
+      }
+
+      const projectile = new Projectile(options);
+      this.projectiles.push(projectile);
+
+      // Subtle muzzle flash ring & sparks on launch.
+      this.spawnRing(options.x, options.y, options.radius * 0.9, options.radius * 3.4, 0.2, options.secondaryRgb);
+      this.spawnBurst(options.x, options.y, 4, options.dirX, options.dirY, 1.0, options.primaryRgb, 110);
+      return projectile;
+    }
+
+    spawnRing(x, y, startR, endR, duration, colorRgb) {
+      this.rings.push({
+        x,
+        y,
+        startR,
+        endR,
+        life: duration,
+        maxLife: duration,
+        colorRgb,
+      });
+    }
+
+    spawnBurst(x, y, count, biasX, biasY, spread, colorRgb, maxSpeed) {
+      for (let i = 0; i < count; i += 1) {
+        if (this.sparks.length >= CONFIG.projectiles.maxEffects) {
+          this.sparks.shift();
+        }
+        const baseAngle = biasX === 0 && biasY === 0 ? Math.random() * Math.PI * 2 : Math.atan2(biasY, biasX);
+        const angle = baseAngle + (Math.random() - 0.5) * Math.PI * spread;
+        const speed = 45 + Math.random() * maxSpeed;
+        const life = 0.18 + Math.random() * 0.22;
+        this.sparks.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life,
+          maxLife: life,
+          size: 1.6 + Math.random() * 2.2,
+          colorRgb,
+        });
+      }
+    }
+
+    handleResize(metrics) {
+      for (let i = 0; i < this.projectiles.length; i += 1) {
+        this.projectiles[i].constrainToArena(metrics);
+      }
+    }
+
+    clear() {
+      this.projectiles.length = 0;
+      this.sparks.length = 0;
+      this.rings.length = 0;
+    }
+
+    update(dt, player, metrics) {
+      const onWallBounce = (p, nx, ny) => {
+        this.spawnRing(p.x, p.y, p.radius * 0.6, p.radius * 2.6, 0.22, p.secondaryRgb);
+        this.spawnBurst(p.x, p.y, 5, nx, ny, 0.9, p.secondaryRgb, 130);
+      };
+
+      const onExpire = (p) => {
+        this.spawnRing(p.x, p.y, p.radius * 0.8, p.radius * 3.0, 0.24, p.primaryRgb);
+        this.spawnBurst(p.x, p.y, 6, 0, 0, 2, p.primaryRgb, 110);
+      };
+
+      for (let i = this.projectiles.length - 1; i >= 0; i -= 1) {
+        const p = this.projectiles[i];
+        p.update(dt, metrics, onWallBounce, onExpire);
+
+        // Accurate circle-to-circle collision check against the player.
+        if (p.isAlive && player && player.intersectsCircle(p.x, p.y, p.radius)) {
+          p.isAlive = false;
+          this.spawnRing(p.x, p.y, p.radius, p.radius * 4.4, 0.28, p.secondaryRgb);
+          this.spawnBurst(p.x, p.y, 10, -p.dirX, -p.dirY, 1.4, p.primaryRgb, 175);
+          player.triggerHitFeedback();
+
+          if (typeof this.callbacks.onPlayerHit === 'function') {
+            this.callbacks.onPlayerHit(p);
+          }
+        }
+
+        if (!p.isAlive) {
+          this.projectiles.splice(i, 1);
+        }
+      }
+
+      // Update spark particles.
+      for (let i = this.sparks.length - 1; i >= 0; i -= 1) {
+        const s = this.sparks[i];
+        s.life -= dt;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.vx *= Math.pow(0.18, dt);
+        s.vy *= Math.pow(0.18, dt);
+        if (s.life <= 0) {
+          this.sparks.splice(i, 1);
+        }
+      }
+
+      // Update expanding shockwave rings.
+      for (let i = this.rings.length - 1; i >= 0; i -= 1) {
+        const r = this.rings[i];
+        r.life -= dt;
+        if (r.life <= 0) {
+          this.rings.splice(i, 1);
+        }
+      }
+    }
+
+    render(ctx) {
+      // Shockwave rings.
+      for (let i = 0; i < this.rings.length; i += 1) {
+        const r = this.rings[i];
+        const t = 1 - Math.max(0, r.life / r.maxLife);
+        const eased = 1 - Math.pow(1 - t, 2.2);
+        const radius = lerp(r.startR, r.endR, eased);
+        ctx.save();
+        ctx.strokeStyle = rgba(r.colorRgb, (1 - t) * 0.72);
+        ctx.lineWidth = 1.8 * (1 - t * 0.6);
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Glowing energy projectiles.
+      for (let i = 0; i < this.projectiles.length; i += 1) {
+        this.projectiles[i].render(ctx);
+      }
+
+      // Impact / ricochet / muzzle sparks.
+      if (this.sparks.length > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < this.sparks.length; i += 1) {
+          const s = this.sparks[i];
+          const alpha = Math.max(0, s.life / s.maxLife);
+          ctx.fillStyle = rgba(s.colorRgb, alpha * 0.92);
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.size * alpha, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    getProjectiles() {
+      return this.projectiles;
+    }
+  }
+
+  /**
    * Manages enemy wave spawning, updates, resize clamping, and rendering.
    */
   class EnemyManager {
@@ -1987,9 +2602,12 @@
       if (!metrics) return;
 
       const formation = LEVEL_FORMATIONS[levelId] || LEVEL_FORMATIONS[1];
+      const fireRateScale = LEVEL_FIRE_RATE_MULTIPLIER[levelId] || 1.0;
       for (let i = 0; i < formation.length; i += 1) {
         const slot = formation[i];
-        this.enemies.push(new Enemy(slot.type, slot.rx, slot.ry, i, metrics));
+        const enemy = new Enemy(slot.type, slot.rx, slot.ry, i, metrics);
+        enemy.setFireRateScale(fireRateScale);
+        this.enemies.push(enemy);
       }
     }
 
@@ -2003,9 +2621,9 @@
       }
     }
 
-    update(dt, player, metrics) {
+    update(dt, player, metrics, projectileManager) {
       for (let i = 0; i < this.enemies.length; i += 1) {
-        this.enemies[i].update(dt, player, this.enemies, metrics);
+        this.enemies[i].update(dt, player, this.enemies, metrics, projectileManager);
       }
       // Keep only living enemies in the active list.
       for (let i = this.enemies.length - 1; i >= 0; i -= 1) {
@@ -2211,6 +2829,11 @@
       this.input = new InputController();
       this.player = new Player();
       this.enemies = new EnemyManager();
+      this.projectiles = new ProjectileManager({
+        onPlayerHit: () => {
+          // Future shield / health / absorb mechanic hooks in here.
+        },
+      });
 
       this.state = {
         width: 0,
@@ -2237,11 +2860,13 @@
           this.state.mode = 'playing';
           this.player.setTheme(level.accent);
           this.player.spawnAtDefault(this.state.metrics);
+          this.projectiles.clear();
           this.enemies.spawnForLevel(level.id, this.state.metrics);
           this.input.setEnabled(true);
         },
         onReturnToMenu: () => {
           this.state.mode = 'menu';
+          this.projectiles.clear();
           this.enemies.clear();
           this.input.setEnabled(false);
         },
@@ -2294,6 +2919,7 @@
 
       if (this.state.mode === 'playing') {
         this.enemies.handleResize(metrics);
+        this.projectiles.handleResize(metrics);
       }
 
       this.render();
@@ -2353,7 +2979,8 @@
       if (this.state.mode === 'playing') {
         const moveVector = this.input.getMovementVector();
         this.player.update(dt, moveVector, this.state.metrics);
-        this.enemies.update(dt, this.player, this.state.metrics);
+        this.enemies.update(dt, this.player, this.state.metrics, this.projectiles);
+        this.projectiles.update(dt, this.player, this.state.metrics);
       }
     }
 
@@ -2363,6 +2990,7 @@
 
       if (this.state.mode === 'playing') {
         this.enemies.render(this.ctx);
+        this.projectiles.render(this.ctx);
         this.player.render(this.ctx);
       }
     }
