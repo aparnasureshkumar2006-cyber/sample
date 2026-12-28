@@ -34,6 +34,88 @@
   };
 
   /**
+   * Distinct hostile enemy archetypes (warm crimson/amber/gold palette to
+   * contrast unmistakably against the cool cyan/blue/violet player robot).
+   */
+  const ENEMY_TYPES = {
+    drone: {
+      id: 'drone',
+      label: 'Striker',
+      radius: 18,
+      maxHp: 60,
+      turnSpeed: 6.2,
+      moveSpeed: 90,
+      primaryRgb: [239, 68, 68], // scarlet red
+      secondaryRgb: [251, 146, 60], // molten orange
+      glowRgb: [248, 113, 113],
+      hullTop: '#3b151e',
+      hullBottom: '#16070b',
+      barOffsetY: 30,
+    },
+    warden: {
+      id: 'warden',
+      label: 'Bastion',
+      radius: 25,
+      maxHp: 120,
+      turnSpeed: 3.4,
+      moveSpeed: 54,
+      primaryRgb: [249, 115, 22], // fiery amber-orange
+      secondaryRgb: [250, 204, 21], // hazard gold
+      glowRgb: [251, 146, 60],
+      hullTop: '#3a2012',
+      hullBottom: '#160a05',
+      barOffsetY: 39,
+    },
+    viper: {
+      id: 'viper',
+      label: 'Raider',
+      radius: 15,
+      maxHp: 40,
+      turnSpeed: 8.5,
+      moveSpeed: 132,
+      primaryRgb: [250, 204, 21], // warning gold
+      secondaryRgb: [239, 68, 68], // sharp crimson
+      glowRgb: [253, 224, 71],
+      hullTop: '#37280e',
+      hullBottom: '#160f04',
+      barOffsetY: 26,
+    },
+  };
+
+  /**
+   * Formation layouts per sector using normalized frame coordinates (rx, ry).
+   * Positions are spaced across the upper/flank zones well clear of player spawn.
+   */
+  const LEVEL_FORMATIONS = {
+    1: [
+      { type: 'drone', rx: 0.24, ry: 0.28 },
+      { type: 'warden', rx: 0.5, ry: 0.2 },
+      { type: 'drone', rx: 0.76, ry: 0.28 },
+    ],
+    2: [
+      { type: 'viper', rx: 0.18, ry: 0.34 },
+      { type: 'drone', rx: 0.36, ry: 0.2 },
+      { type: 'warden', rx: 0.64, ry: 0.2 },
+      { type: 'viper', rx: 0.82, ry: 0.34 },
+    ],
+    3: [
+      { type: 'viper', rx: 0.16, ry: 0.38 },
+      { type: 'drone', rx: 0.3, ry: 0.22 },
+      { type: 'warden', rx: 0.5, ry: 0.18 },
+      { type: 'drone', rx: 0.7, ry: 0.22 },
+      { type: 'viper', rx: 0.84, ry: 0.38 },
+    ],
+    4: [
+      { type: 'warden', rx: 0.2, ry: 0.22 },
+      { type: 'viper', rx: 0.34, ry: 0.38 },
+      { type: 'drone', rx: 0.42, ry: 0.18 },
+      { type: 'drone', rx: 0.58, ry: 0.18 },
+      { type: 'viper', rx: 0.66, ry: 0.38 },
+      { type: 'warden', rx: 0.8, ry: 0.22 },
+    ],
+  };
+
+  /**
    * Central configuration for the arena theme, effects, and loop timing.
    */
   const CONFIG = {
@@ -69,6 +151,13 @@
       trailSpawnInterval: 0.022,
       showHitbox: false,
     },
+    enemies: {
+      wallMargin: 12,
+      separationPadding: 20,
+      spawnDuration: 0.45,
+      preferredMinDistance: 150,
+      showHitbox: false,
+    },
     palette: {
       bgCenter: '#0d1830',
       bgMid: '#070d1b',
@@ -95,6 +184,87 @@
     current[0] = lerp(current[0], target[0], t);
     current[1] = lerp(current[1], target[1], t);
     current[2] = lerp(current[2], target[2], t);
+  }
+
+  /**
+   * Smoothly interpolates between two angles along the shortest circular arc.
+   */
+  function lerpAngle(current, target, t) {
+    let diff = (target - current + Math.PI) % (Math.PI * 2);
+    if (diff < 0) diff += Math.PI * 2;
+    diff -= Math.PI;
+    return current + diff * t;
+  }
+
+  /**
+   * Keeps a circular entity ({ x, y, vx, vy, radius }) strictly inside the
+   * chamfered arena frame, cancelling only velocity pointing into a contacted wall.
+   */
+  function clampCircleToArena(body, wallMargin, metrics) {
+    if (!metrics) return;
+
+    const pad = body.radius + wallMargin;
+    const minX = metrics.frameX + pad;
+    const maxX = metrics.frameX + metrics.frameWidth - pad;
+    const minY = metrics.frameY + pad;
+    const maxY = metrics.frameY + metrics.frameHeight - pad;
+
+    if (minX >= maxX) {
+      body.x = metrics.centerX;
+      body.vx = 0;
+    } else if (body.x < minX) {
+      body.x = minX;
+      if (body.vx < 0) body.vx = 0;
+    } else if (body.x > maxX) {
+      body.x = maxX;
+      if (body.vx > 0) body.vx = 0;
+    }
+
+    if (minY >= maxY) {
+      body.y = metrics.centerY;
+      body.vy = 0;
+    } else if (body.y < minY) {
+      body.y = minY;
+      if (body.vy < 0) body.vy = 0;
+    } else if (body.y > maxY) {
+      body.y = maxY;
+      if (body.vy > 0) body.vy = 0;
+    }
+
+    // Push perpendicularly away from the four 45-degree chamfered corner walls.
+    const chamfer = Math.min(
+      CONFIG.arena.chamferSize,
+      metrics.frameWidth * 0.25,
+      metrics.frameHeight * 0.25
+    );
+    const offsetLimit = chamfer + pad * Math.SQRT2;
+    const right = metrics.frameX + metrics.frameWidth;
+    const bottom = metrics.frameY + metrics.frameHeight;
+
+    const corners = [
+      { ox: body.x - metrics.frameX, oy: body.y - metrics.frameY, nx: 1, ny: 1 },
+      { ox: right - body.x, oy: body.y - metrics.frameY, nx: -1, ny: 1 },
+      { ox: right - body.x, oy: bottom - body.y, nx: -1, ny: -1 },
+      { ox: body.x - metrics.frameX, oy: bottom - body.y, nx: 1, ny: -1 },
+    ];
+
+    for (let i = 0; i < corners.length; i += 1) {
+      const corner = corners[i];
+      const sum = corner.ox + corner.oy;
+      if (sum < offsetLimit) {
+        const push = (offsetLimit - sum) * 0.5;
+        body.x += corner.nx * push;
+        body.y += corner.ny * push;
+
+        const unx = corner.nx * Math.SQRT1_2;
+        const uny = corner.ny * Math.SQRT1_2;
+        const vn = body.vx * unx + body.vy * uny;
+        if (vn < 0) {
+          body.vx -= vn * unx;
+          body.vy -= vn * uny;
+        }
+      }
+    }
   }
 
   /**
@@ -852,73 +1022,7 @@
     }
 
     clampToArena(metrics) {
-      if (!metrics) return;
-
-      const pad = this.radius + CONFIG.player.wallMargin;
-      const minX = metrics.frameX + pad;
-      const maxX = metrics.frameX + metrics.frameWidth - pad;
-      const minY = metrics.frameY + pad;
-      const maxY = metrics.frameY + metrics.frameHeight - pad;
-
-      // Handle degenerate very small viewports cleanly.
-      if (minX >= maxX) {
-        this.x = metrics.centerX;
-        this.vx = 0;
-      } else if (this.x < minX) {
-        this.x = minX;
-        if (this.vx < 0) this.vx = 0;
-      } else if (this.x > maxX) {
-        this.x = maxX;
-        if (this.vx > 0) this.vx = 0;
-      }
-
-      if (minY >= maxY) {
-        this.y = metrics.centerY;
-        this.vy = 0;
-      } else if (this.y < minY) {
-        this.y = minY;
-        if (this.vy < 0) this.vy = 0;
-      } else if (this.y > maxY) {
-        this.y = maxY;
-        if (this.vy > 0) this.vy = 0;
-      }
-
-      // Enforce accurate clamping against the four 45-degree chamfered corners.
-      const chamfer = Math.min(
-        CONFIG.arena.chamferSize,
-        metrics.frameWidth * 0.25,
-        metrics.frameHeight * 0.25
-      );
-      const offsetLimit = chamfer + pad * Math.SQRT2;
-      const right = metrics.frameX + metrics.frameWidth;
-      const bottom = metrics.frameY + metrics.frameHeight;
-
-      const corners = [
-        { ox: this.x - metrics.frameX, oy: this.y - metrics.frameY, nx: 1, ny: 1 }, // top-left
-        { ox: right - this.x, oy: this.y - metrics.frameY, nx: -1, ny: 1 }, // top-right
-        { ox: right - this.x, oy: bottom - this.y, nx: -1, ny: -1 }, // bottom-right
-        { ox: this.x - metrics.frameX, oy: bottom - this.y, nx: 1, ny: -1 }, // bottom-left
-      ];
-
-      for (let i = 0; i < corners.length; i += 1) {
-        const corner = corners[i];
-        const sum = corner.ox + corner.oy;
-        if (sum < offsetLimit) {
-          const push = (offsetLimit - sum) * 0.5;
-          this.x += corner.nx * push;
-          this.y += corner.ny * push;
-
-          // Remove only the velocity component directed into the diagonal corner wall.
-          const invSqrt2 = Math.SQRT1_2;
-          const unx = corner.nx * invSqrt2;
-          const uny = corner.ny * invSqrt2;
-          const vn = this.vx * unx + this.vy * uny;
-          if (vn < 0) {
-            this.vx -= vn * unx;
-            this.vy -= vn * uny;
-          }
-        }
-      }
+      clampCircleToArena(this, CONFIG.player.wallMargin, metrics);
     }
 
     update(dt, inputVector, metrics) {
@@ -1355,6 +1459,574 @@
   }
 
   /**
+   * Hostile enemy unit with distinct silhouette/palette, smooth facing toward the
+   * player, simple archetype movement, health tracking, and hover/attack animations.
+   * Local sprite geometry points along +X (angle = 0) so rotation tracks accurately.
+   */
+  class Enemy {
+    constructor(typeKey, anchorRx, anchorRy, spawnIndex, metrics) {
+      const spec = ENEMY_TYPES[typeKey] || ENEMY_TYPES.drone;
+      this.spec = spec;
+      this.type = spec.id;
+      this.radius = spec.radius;
+
+      // Normalized anchor slot lets enemies scale naturally on viewport resize.
+      this.anchorRx = anchorRx;
+      this.anchorRy = anchorRy;
+      this.anchorX = metrics.frameX + metrics.frameWidth * anchorRx;
+      this.anchorY = metrics.frameY + metrics.frameHeight * anchorRy;
+
+      this.x = this.anchorX;
+      this.y = this.anchorY;
+      this.vx = 0;
+      this.vy = 0;
+      this.angle = Math.PI * 0.5; // Initial downward gaze before tracking player.
+
+      // Health state.
+      this.maxHp = spec.maxHp;
+      this.hp = spec.maxHp;
+      this.isAlive = true;
+
+      // Animation timers (staggered per unit so squads never move in lockstep).
+      this.animTime = 0;
+      this.animPhase = spawnIndex * 1.37;
+      this.spawnProgress = 0;
+      this.spawnDelay = spawnIndex * 0.08;
+      this.hitFlash = 0;
+      this.recoil = 0;
+    }
+
+    setAnchorFromMetrics(metrics) {
+      this.anchorX = metrics.frameX + metrics.frameWidth * this.anchorRx;
+      this.anchorY = metrics.frameY + metrics.frameHeight * this.anchorRy;
+      clampCircleToArena(this, CONFIG.enemies.wallMargin, metrics);
+    }
+
+    takeDamage(amount) {
+      if (!this.isAlive || amount <= 0) return false;
+      this.hp = Math.max(0, this.hp - amount);
+      this.hitFlash = 1;
+      this.recoil = Math.min(8, this.recoil + 5);
+      if (this.hp <= 0) {
+        this.isAlive = false;
+      }
+      return true;
+    }
+
+    getHealthRatio() {
+      return this.maxHp > 0 ? Math.max(0, Math.min(1, this.hp / this.maxHp)) : 0;
+    }
+
+    getCollider() {
+      return {
+        type: 'circle',
+        x: this.x,
+        y: this.y,
+        radius: this.radius,
+      };
+    }
+
+    intersectsCircle(cx, cy, cr) {
+      const dx = this.x - cx;
+      const dy = this.y - cy;
+      const combined = this.radius + cr;
+      return dx * dx + dy * dy <= combined * combined;
+    }
+
+    intersectsRect(rx, ry, rw, rh) {
+      const closestX = Math.max(rx, Math.min(this.x, rx + rw));
+      const closestY = Math.max(ry, Math.min(this.y, ry + rh));
+      const dx = this.x - closestX;
+      const dy = this.y - closestY;
+      return dx * dx + dy * dy <= this.radius * this.radius;
+    }
+
+    distanceTo(px, py) {
+      return Math.hypot(this.x - px, this.y - py);
+    }
+
+    update(dt, player, neighbors, metrics) {
+      if (!this.isAlive) return;
+
+      this.animTime += dt;
+
+      if (this.spawnDelay > 0) {
+        this.spawnDelay = Math.max(0, this.spawnDelay - dt);
+      } else if (this.spawnProgress < 1) {
+        this.spawnProgress = Math.min(1, this.spawnProgress + dt / CONFIG.enemies.spawnDuration);
+      }
+
+      if (this.hitFlash > 0) {
+        this.hitFlash = Math.max(0, this.hitFlash - dt * 5.2);
+      }
+      if (this.recoil > 0) {
+        this.recoil = lerp(this.recoil, 0, Math.min(1, dt * 12));
+      }
+
+      // 1. Compute target patrol position around the enemy's anchor slot.
+      const t = this.animTime + this.animPhase;
+      let targetX = this.anchorX;
+      let targetY = this.anchorY;
+
+      if (this.type === 'warden') {
+        targetX += Math.sin(t * 0.62) * Math.min(90, metrics.frameWidth * 0.1);
+        targetY += Math.cos(t * 0.45) * 16;
+      } else if (this.type === 'viper') {
+        targetX += Math.sin(t * 1.65) * Math.min(82, metrics.frameWidth * 0.11);
+        targetY += Math.sin(t * 3.3) * 28;
+      } else {
+        targetX += Math.cos(t * 1.05) * Math.min(68, metrics.frameWidth * 0.085);
+        targetY += Math.sin(t * 1.4) * 26;
+      }
+
+      // Mild steering toward the patrol target.
+      let steerX = (targetX - this.x) * 2.4;
+      let steerY = (targetY - this.y) * 2.4;
+
+      // 2. Keep a respectful stand-off distance from the player.
+      if (player) {
+        const dxP = this.x - player.x;
+        const dyP = this.y - player.y;
+        const distP = Math.hypot(dxP, dyP) || 0.001;
+        const minStandOff = CONFIG.enemies.preferredMinDistance + this.radius;
+        if (distP < minStandOff) {
+          const pushStrength = ((minStandOff - distP) / minStandOff) * this.spec.moveSpeed * 1.6;
+          steerX += (dxP / distP) * pushStrength;
+          steerY += (dyP / distP) * pushStrength;
+        }
+      }
+
+      // 3. Soft separation force so enemies never stack on top of each other.
+      for (let i = 0; i < neighbors.length; i += 1) {
+        const other = neighbors[i];
+        if (other === this || !other.isAlive) continue;
+        const dx = this.x - other.x;
+        const dy = this.y - other.y;
+        const dist = Math.hypot(dx, dy) || 0.001;
+        const minSep = this.radius + other.radius + CONFIG.enemies.separationPadding;
+        if (dist < minSep) {
+          const force = ((minSep - dist) / minSep) * 140;
+          steerX += (dx / dist) * force;
+          steerY += (dy / dist) * force;
+        }
+      }
+
+      // Clamp steering speed cleanly.
+      const steerLen = Math.hypot(steerX, steerY);
+      if (steerLen > this.spec.moveSpeed) {
+        steerX = (steerX / steerLen) * this.spec.moveSpeed;
+        steerY = (steerY / steerLen) * this.spec.moveSpeed;
+      }
+
+      const velLerp = Math.min(1, dt * 5);
+      this.vx = lerp(this.vx, steerX, velLerp);
+      this.vy = lerp(this.vy, steerY, velLerp);
+
+      this.x += this.vx * dt;
+      this.y += this.vy * dt;
+      clampCircleToArena(this, CONFIG.enemies.wallMargin, metrics);
+
+      // 4. Smoothly rotate to face the player.
+      if (player) {
+        const targetAngle = Math.atan2(player.y - this.y, player.x - this.x);
+        this.angle = lerpAngle(this.angle, targetAngle, Math.min(1, dt * this.spec.turnSpeed));
+      }
+    }
+
+    render(ctx) {
+      if (!this.isAlive || this.spawnProgress <= 0) return;
+
+      // Smooth ease-out materialization scale-in.
+      const ease = 1 - Math.pow(1 - this.spawnProgress, 3);
+      const bob = Math.sin((this.animTime + this.animPhase) * 3.2) * 2.5;
+      const pulse = 0.72 + 0.28 * Math.sin((this.animTime + this.animPhase) * 4.5);
+
+      const drawX = this.x - Math.cos(this.angle) * this.recoil;
+      const drawY = this.y + bob - Math.sin(this.angle) * this.recoil;
+
+      // Spawn-in expanding hazard lock ring.
+      if (this.spawnProgress < 1) {
+        ctx.save();
+        const ringR = this.radius * (2.1 - ease * 0.9);
+        ctx.strokeStyle = rgba(this.spec.primaryRgb, (1 - this.spawnProgress) * 0.75);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Soft hostile under-glow separating enemies visually from the cool arena floor.
+      ctx.save();
+      const glowGrad = ctx.createRadialGradient(
+        drawX,
+        drawY,
+        2,
+        drawX,
+        drawY,
+        this.radius * 1.95 * ease
+      );
+      glowGrad.addColorStop(0, rgba(this.spec.primaryRgb, 0.24 * pulse));
+      glowGrad.addColorStop(0.55, rgba(this.spec.secondaryRgb, 0.08));
+      glowGrad.addColorStop(1, rgba(this.spec.primaryRgb, 0));
+      ctx.fillStyle = glowGrad;
+      ctx.beginPath();
+      ctx.arc(drawX, drawY, this.radius * 1.95 * ease, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Rotated enemy chassis pointing straight at the player.
+      ctx.save();
+      ctx.translate(drawX, drawY);
+      ctx.rotate(this.angle);
+      ctx.scale(ease, ease);
+
+      if (this.type === 'warden') {
+        this.drawWardenSprite(ctx, pulse);
+      } else if (this.type === 'viper') {
+        this.drawViperSprite(ctx, pulse);
+      } else {
+        this.drawDroneSprite(ctx, pulse);
+      }
+
+      // Crisp white-crimson flash overlay on damage.
+      if (this.hitFlash > 0) {
+        ctx.fillStyle = rgba([255, 241, 242], this.hitFlash * 0.55);
+        ctx.beginPath();
+        ctx.arc(0, 0, this.radius * 0.92, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+
+      // Upright compact health bar floating above the enemy.
+      this.drawHealthBar(ctx, this.x, this.y + bob - this.spec.barOffsetY, ease);
+
+      // Optional hitbox debug ring.
+      if (CONFIG.enemies.showHitbox) {
+        ctx.save();
+        ctx.strokeStyle = '#fb7185';
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+    }
+
+    drawEnemyExhaust(ctx, x, halfWidth, length, pulse) {
+      const flicker = 0.8 + 0.35 * Math.sin(this.animTime * 26 + this.animPhase);
+      const flameLen = length * flicker;
+      const grad = ctx.createLinearGradient(x, 0, x - flameLen, 0);
+      grad.addColorStop(0, rgba([254, 243, 199], 0.88 * pulse));
+      grad.addColorStop(0.4, rgba(this.spec.primaryRgb, 0.78));
+      grad.addColorStop(1, rgba(this.spec.secondaryRgb, 0));
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(x, -halfWidth);
+      ctx.lineTo(x, halfWidth);
+      ctx.lineTo(x - flameLen, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    drawDroneSprite(ctx, pulse) {
+      const s = this.spec;
+      const bladeFlare = Math.sin((this.animTime + this.animPhase) * 4.2) * 1.6;
+
+      this.drawEnemyExhaust(ctx, -13, 4.5, 13, pulse);
+
+      // Swept jagged interceptor blades.
+      const hullGrad = ctx.createLinearGradient(-14, -18, 18, 18);
+      hullGrad.addColorStop(0, s.hullTop);
+      hullGrad.addColorStop(1, s.hullBottom);
+
+      ctx.fillStyle = hullGrad;
+      ctx.strokeStyle = rgba(s.primaryRgb, 0.92);
+      ctx.lineWidth = 1.45;
+      ctx.beginPath();
+      ctx.moveTo(19, 0); // sharp forward nose pointing toward player (+X)
+      ctx.lineTo(4, -7);
+      ctx.lineTo(-10, -17 - bladeFlare);
+      ctx.lineTo(-15, -10 - bladeFlare * 0.5);
+      ctx.lineTo(-9, -4);
+      ctx.lineTo(-13, 0);
+      ctx.lineTo(-9, 4);
+      ctx.lineTo(-15, 10 + bladeFlare * 0.5);
+      ctx.lineTo(-10, 17 + bladeFlare);
+      ctx.lineTo(4, 7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner crimson armor spine lines.
+      ctx.strokeStyle = rgba(s.secondaryRgb, 0.72);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-4, -11 - bladeFlare * 0.5);
+      ctx.lineTo(8, -2);
+      ctx.moveTo(-4, 11 + bladeFlare * 0.5);
+      ctx.lineTo(8, 2);
+      ctx.stroke();
+
+      // Glowing aggressive forward cyclops sensor eye.
+      ctx.save();
+      ctx.shadowColor = rgba(s.primaryRgb, 0.95);
+      ctx.shadowBlur = 10 * pulse;
+      ctx.fillStyle = '#1c080b';
+      ctx.beginPath();
+      ctx.arc(3, 0, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      const eyeGrad = ctx.createRadialGradient(4.5, 0, 0.5, 3, 0, 4.8);
+      eyeGrad.addColorStop(0, '#fff7ed');
+      eyeGrad.addColorStop(0.5, rgba(s.secondaryRgb, 0.95));
+      eyeGrad.addColorStop(1, rgba(s.primaryRgb, 0.25));
+      ctx.fillStyle = eyeGrad;
+      ctx.beginPath();
+      ctx.arc(3.5, 0, 3.8 * (0.9 + pulse * 0.14), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawWardenSprite(ctx, pulse) {
+      const s = this.spec;
+      const ringRot = this.animTime * 0.85 + this.animPhase;
+
+      this.drawEnemyExhaust(ctx, -20, 7, 12, pulse);
+
+      // Slow rotating spiked outer hazard ring.
+      ctx.save();
+      ctx.rotate(ringRot);
+      ctx.strokeStyle = rgba(s.secondaryRgb, 0.48);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, this.radius + 3, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = rgba(s.primaryRgb, 0.85);
+      for (let i = 0; i < 6; i += 1) {
+        const a = (i * Math.PI * 2) / 6;
+        const inner = this.radius + 1;
+        const outer = this.radius + 6.5;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a - 0.11) * inner, Math.sin(a - 0.11) * inner);
+        ctx.lineTo(Math.cos(a) * outer, Math.sin(a) * outer);
+        ctx.lineTo(Math.cos(a + 0.11) * inner, Math.sin(a + 0.11) * inner);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Dual forward heavy cannon prongs pointing along +X.
+      ctx.fillStyle = '#24130d';
+      ctx.strokeStyle = rgba(s.primaryRgb, 0.88);
+      ctx.lineWidth = 1.4;
+      const prongs = [-12, 12];
+      for (let i = 0; i < prongs.length; i += 1) {
+        const py = prongs[i];
+        ctx.beginPath();
+        ctx.moveTo(6, py - 3.5);
+        ctx.lineTo(25, py - 2.2);
+        ctx.lineTo(27, py);
+        ctx.lineTo(25, py + 2.2);
+        ctx.lineTo(6, py + 3.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Armored octagonal bastion body.
+      const hullGrad = ctx.createLinearGradient(-20, -20, 20, 20);
+      hullGrad.addColorStop(0, s.hullTop);
+      hullGrad.addColorStop(0.55, '#1f0d08');
+      hullGrad.addColorStop(1, s.hullBottom);
+
+      ctx.fillStyle = hullGrad;
+      ctx.strokeStyle = rgba(s.primaryRgb, 0.95);
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i * Math.PI * 2) / 8 + Math.PI / 8;
+        const r = this.radius * 0.88;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Twin fierce angled amber optic slits.
+      ctx.save();
+      ctx.shadowColor = rgba(s.secondaryRgb, 0.9);
+      ctx.shadowBlur = 9;
+      ctx.strokeStyle = rgba([254, 240, 138], 0.95 * pulse);
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(8, -9);
+      ctx.lineTo(13, -4);
+      ctx.moveTo(8, 9);
+      ctx.lineTo(13, 4);
+      ctx.stroke();
+
+      // Pulsing furnace core.
+      const coreGrad = ctx.createRadialGradient(-2, 0, 1, -2, 0, 8.5);
+      coreGrad.addColorStop(0, '#fffbeb');
+      coreGrad.addColorStop(0.42, rgba(s.secondaryRgb, 0.92));
+      coreGrad.addColorStop(0.75, rgba(s.primaryRgb, 0.65));
+      coreGrad.addColorStop(1, rgba(s.primaryRgb, 0));
+      ctx.fillStyle = coreGrad;
+      ctx.beginPath();
+      ctx.arc(-2, 0, 8.5 * (0.9 + pulse * 0.14), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawViperSprite(ctx, pulse) {
+      const s = this.spec;
+      const fangFlex = Math.sin((this.animTime + this.animPhase) * 7.5) * 1.4;
+
+      this.drawEnemyExhaust(ctx, -10, 3.6, 15, pulse);
+
+      // Sleek twin-fang scissor / crescent raider silhouette.
+      const hullGrad = ctx.createLinearGradient(-12, -14, 18, 14);
+      hullGrad.addColorStop(0, s.hullTop);
+      hullGrad.addColorStop(1, s.hullBottom);
+
+      ctx.fillStyle = hullGrad;
+      ctx.strokeStyle = rgba(s.primaryRgb, 0.94);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(19, -5.5 - fangFlex);
+      ctx.lineTo(4, -2);
+      ctx.lineTo(4, 2);
+      ctx.lineTo(19, 5.5 + fangFlex);
+      ctx.lineTo(1, 13 + fangFlex * 0.6);
+      ctx.lineTo(-14, 7);
+      ctx.lineTo(-8, 0);
+      ctx.lineTo(-14, -7);
+      ctx.lineTo(1, -13 - fangFlex * 0.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Highlighted crimson fang edge accents.
+      ctx.strokeStyle = rgba(s.secondaryRgb, 0.9);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(8, -8 - fangFlex * 0.4);
+      ctx.lineTo(18, -5.5 - fangFlex);
+      ctx.moveTo(8, 8 + fangFlex * 0.4);
+      ctx.lineTo(18, 5.5 + fangFlex);
+      ctx.stroke();
+
+      // Bright core diamond node between the fangs.
+      ctx.save();
+      ctx.shadowColor = rgba(s.primaryRgb, 0.95);
+      ctx.shadowBlur = 8 * pulse;
+      ctx.fillStyle = rgba([254, 249, 195], 0.95 * pulse);
+      ctx.beginPath();
+      ctx.moveTo(4, 0);
+      ctx.lineTo(-2, -3.6);
+      ctx.lineTo(-6.5, 0);
+      ctx.lineTo(-2, 3.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawHealthBar(ctx, cx, y, alphaScale) {
+      const barWidth = Math.max(30, this.radius * 1.9);
+      const barHeight = 5;
+      const x = cx - barWidth * 0.5;
+      const ratio = this.getHealthRatio();
+
+      ctx.save();
+      ctx.globalAlpha = alphaScale;
+
+      // Dark backing track.
+      ctx.fillStyle = 'rgba(10, 6, 8, 0.8)';
+      ctx.strokeStyle = rgba(this.spec.primaryRgb, 0.45);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(x - 1, y - 1, barWidth + 2, barHeight + 2, 2.5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Health fill gradient.
+      if (ratio > 0) {
+        const fillGrad = ctx.createLinearGradient(x, 0, x + barWidth, 0);
+        fillGrad.addColorStop(0, rgba(this.spec.primaryRgb, 0.95));
+        fillGrad.addColorStop(1, rgba(this.spec.secondaryRgb, 0.95));
+        ctx.fillStyle = fillGrad;
+        ctx.beginPath();
+        ctx.roundRect(x, y, barWidth * ratio, barHeight, 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Manages enemy wave spawning, updates, resize clamping, and rendering.
+   */
+  class EnemyManager {
+    constructor() {
+      this.enemies = [];
+    }
+
+    spawnForLevel(levelId, metrics) {
+      this.enemies = [];
+      if (!metrics) return;
+
+      const formation = LEVEL_FORMATIONS[levelId] || LEVEL_FORMATIONS[1];
+      for (let i = 0; i < formation.length; i += 1) {
+        const slot = formation[i];
+        this.enemies.push(new Enemy(slot.type, slot.rx, slot.ry, i, metrics));
+      }
+    }
+
+    clear() {
+      this.enemies.length = 0;
+    }
+
+    handleResize(metrics) {
+      for (let i = 0; i < this.enemies.length; i += 1) {
+        this.enemies[i].setAnchorFromMetrics(metrics);
+      }
+    }
+
+    update(dt, player, metrics) {
+      for (let i = 0; i < this.enemies.length; i += 1) {
+        this.enemies[i].update(dt, player, this.enemies, metrics);
+      }
+      // Keep only living enemies in the active list.
+      for (let i = this.enemies.length - 1; i >= 0; i -= 1) {
+        if (!this.enemies[i].isAlive) {
+          this.enemies.splice(i, 1);
+        }
+      }
+    }
+
+    render(ctx) {
+      for (let i = 0; i < this.enemies.length; i += 1) {
+        this.enemies[i].render(ctx);
+      }
+    }
+
+    getEnemies() {
+      return this.enemies;
+    }
+  }
+
+  /**
    * Controls the main menu UI, level selection, instructions modal, and view state.
    */
   class MenuController {
@@ -1538,6 +2210,7 @@
       this.arena = new ArenaRenderer();
       this.input = new InputController();
       this.player = new Player();
+      this.enemies = new EnemyManager();
 
       this.state = {
         width: 0,
@@ -1564,10 +2237,12 @@
           this.state.mode = 'playing';
           this.player.setTheme(level.accent);
           this.player.spawnAtDefault(this.state.metrics);
+          this.enemies.spawnForLevel(level.id, this.state.metrics);
           this.input.setEnabled(true);
         },
         onReturnToMenu: () => {
           this.state.mode = 'menu';
+          this.enemies.clear();
           this.input.setEnabled(false);
         },
       });
@@ -1615,6 +2290,10 @@
 
       if (this.player.isInitialized) {
         this.player.clampToArena(metrics);
+      }
+
+      if (this.state.mode === 'playing') {
+        this.enemies.handleResize(metrics);
       }
 
       this.render();
@@ -1674,6 +2353,7 @@
       if (this.state.mode === 'playing') {
         const moveVector = this.input.getMovementVector();
         this.player.update(dt, moveVector, this.state.metrics);
+        this.enemies.update(dt, this.player, this.state.metrics);
       }
     }
 
@@ -1682,6 +2362,7 @@
       this.arena.render(this.ctx, this.state.elapsedTime);
 
       if (this.state.mode === 'playing') {
+        this.enemies.render(this.ctx);
         this.player.render(this.ctx);
       }
     }
