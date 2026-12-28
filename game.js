@@ -215,7 +215,13 @@
       wallMargin: 4,
       maxActive: 64,
       trailLength: 11,
-      maxEffects: 140,
+      maxEffects: 180,
+      playerSpeed: 620,
+      playerRadius: 7.5,
+      playerDamage: 25,
+      playerHomingStrength: 4.8,
+      playerMaxBounces: 1,
+      playerLifetime: 3.5,
       showHitbox: false,
     },
     palette: {
@@ -948,6 +954,7 @@
     constructor() {
       this.keys = new Set();
       this.isEnabled = false;
+      this.releaseQueued = false;
 
       this.handleKeyDown = this.handleKeyDown.bind(this);
       this.handleKeyUp = this.handleKeyUp.bind(this);
@@ -964,6 +971,7 @@
       this.isEnabled = enabled;
       if (!enabled) {
         this.keys.clear();
+        this.releaseQueued = false;
       }
     }
 
@@ -989,7 +997,16 @@
       if (this.isMovementCode(event.code) || this.isAbsorbCode(event.code)) {
         event.preventDefault();
         this.keys.add(event.code);
+      } else if (event.code === 'KeyE' && !event.repeat) {
+        event.preventDefault();
+        this.releaseQueued = true;
       }
+    }
+
+    consumeReleaseRequest() {
+      if (!this.isEnabled || !this.releaseQueued) return false;
+      this.releaseQueued = false;
+      return true;
     }
 
     isAbsorbHeld() {
@@ -1004,6 +1021,7 @@
 
     handleBlur() {
       this.keys.clear();
+      this.releaseQueued = false;
     }
 
     getMovementVector() {
@@ -1110,6 +1128,43 @@
 
     getAbsorbedCount() {
       return this.absorbedCount;
+    }
+
+    /**
+     * Releases all currently stored energy orbs and returns their world launch
+     * positions. Returns null if storage is empty (prevents empty release).
+     */
+    releaseAllEnergy() {
+      if (this.energy <= 0) return null;
+
+      const count = this.energy;
+      const charge = this.getEnergyRatio();
+      const baseOrbit = CONFIG.player.orbOrbitRadius + charge * 4;
+      const isOvercharged = this.isEnergyFull();
+      const launchOrigins = [];
+
+      for (let i = 0; i < count; i += 1) {
+        const phase = this.orbAngle + (i * Math.PI * 2) / count;
+        launchOrigins.push({
+          x: this.x + Math.cos(phase) * baseOrbit,
+          y: this.y + Math.sin(phase) * baseOrbit,
+          phase,
+          isGold: isOvercharged && i % 2 === 1,
+        });
+      }
+
+      this.energy = 0;
+      this.orbScales.length = 0;
+      this.absorbFlash = 0.85;
+
+      return {
+        count,
+        isOvercharged,
+        launchOrigins,
+        energy: this.energy,
+        maxEnergy: this.maxEnergy,
+        absorbedCount: this.absorbedCount,
+      };
     }
 
     /**
@@ -2583,7 +2638,10 @@
       this.speed = options.speed;
       this.radius = options.radius;
       this.damage = options.damage;
+      this.faction = options.faction || 'enemy';
       this.ownerType = options.ownerType || 'drone';
+      this.target = options.target || null;
+      this.homingStrength = options.homingStrength || 0;
 
       this.primaryRgb = options.primaryRgb || [239, 68, 68];
       this.secondaryRgb = options.secondaryRgb || [251, 146, 60];
@@ -2652,6 +2710,13 @@
       this.trail.push({ x: this.x, y: this.y });
       if (this.trail.length > CONFIG.projectiles.trailLength) {
         this.trail.shift();
+      }
+
+      // Soft homing steering for player-released energy projectiles.
+      if (this.homingStrength > 0 && this.target && this.target.isAlive) {
+        const desiredAngle = Math.atan2(this.target.y - this.y, this.target.x - this.x);
+        const newAngle = lerpAngle(this.angle, desiredAngle, Math.min(1, dt * this.homingStrength));
+        this.setDirection(Math.cos(newAngle), Math.sin(newAngle), this.speed);
       }
 
       this.x += this.vx * dt;
@@ -2847,6 +2912,30 @@
       this.sparks = [];
       this.rings = [];
       this.popups = [];
+      this.flashes = [];
+    }
+
+    spawnExplosion(x, y, primaryRgb, secondaryRgb, scale = 1) {
+      // Bright radial explosion flash bloom.
+      this.flashes.push({
+        x,
+        y,
+        radius: 26 * scale,
+        life: 0.22 * Math.max(0.85, scale * 0.7),
+        maxLife: 0.22 * Math.max(0.85, scale * 0.7),
+        colorRgb: secondaryRgb,
+      });
+
+      // Concentric shockwave rings.
+      this.spawnRing(x, y, 6 * scale, 38 * scale, 0.28 + scale * 0.08, primaryRgb);
+      if (scale >= 1.2) {
+        this.spawnRing(x, y, 10 * scale, 58 * scale, 0.42, secondaryRgb);
+      }
+
+      // Outward glowing particle burst.
+      const count = Math.round(14 * scale);
+      this.spawnBurst(x, y, count, 0, 0, 2, primaryRgb, 195 * scale);
+      this.spawnBurst(x, y, Math.round(8 * scale), 0, 0, 2, secondaryRgb, 145 * scale);
     }
 
     spawnPopup(x, y, text, colorRgb) {
@@ -2947,9 +3036,10 @@
       this.sparks.length = 0;
       this.rings.length = 0;
       this.popups.length = 0;
+      this.flashes.length = 0;
     }
 
-    update(dt, player, metrics) {
+    update(dt, player, enemies, metrics) {
       const onWallBounce = (p, nx, ny) => {
         this.spawnRing(p.x, p.y, p.radius * 0.6, p.radius * 2.6, 0.22, p.secondaryRgb);
         this.spawnBurst(p.x, p.y, 5, nx, ny, 0.9, p.secondaryRgb, 130);
@@ -2964,8 +3054,35 @@
         const p = this.projectiles[i];
         p.update(dt, metrics, onWallBounce, onExpire);
 
-        // Priority 1: Absorb incoming projectile ONLY while the energy shield is active.
-        if (p.isAlive && player && player.isShieldActive() && player.isInAbsorbRange(p.x, p.y, p.radius)) {
+        if (p.isAlive && p.faction === 'player') {
+          // Player-released energy projectiles seek/damage enemies on impact.
+          for (let j = 0; j < enemies.length; j += 1) {
+            const enemy = enemies[j];
+            if (!enemy.isAlive) continue;
+            if (enemy.intersectsCircle(p.x, p.y, p.radius)) {
+              p.isAlive = false;
+              enemy.takeDamage(p.damage);
+              this.spawnPopup(enemy.x, enemy.y - enemy.radius - 10, `-${p.damage}`, p.primaryRgb);
+
+              if (!enemy.isAlive) {
+                this.spawnExplosion(enemy.x, enemy.y, enemy.spec.primaryRgb, [254, 240, 138], 1.65);
+                if (typeof this.callbacks.onEnemyDestroyed === 'function') {
+                  this.callbacks.onEnemyDestroyed(enemy);
+                }
+              } else {
+                this.spawnExplosion(p.x, p.y, p.primaryRgb, p.secondaryRgb, 0.78);
+              }
+              break;
+            }
+          }
+        } else if (
+          p.isAlive &&
+          p.faction === 'enemy' &&
+          player &&
+          player.isShieldActive() &&
+          player.isInAbsorbRange(p.x, p.y, p.radius)
+        ) {
+          // Priority 1: Absorb incoming enemy projectile ONLY while shield is active.
           p.isAlive = false;
           const result = player.absorbProjectile(p);
           const effectColor = result.stored ? player.primaryRgb : [253, 224, 71];
@@ -2982,7 +3099,12 @@
           if (typeof this.callbacks.onProjectileAbsorbed === 'function') {
             this.callbacks.onProjectileAbsorbed(p, result);
           }
-        } else if (p.isAlive && player && player.intersectsCircle(p.x, p.y, p.radius)) {
+        } else if (
+          p.isAlive &&
+          p.faction === 'enemy' &&
+          player &&
+          player.intersectsCircle(p.x, p.y, p.radius)
+        ) {
           // Priority 2: Direct unshielded collision against the player robot.
           p.isAlive = false;
           this.spawnRing(p.x, p.y, p.radius, p.radius * 4.4, 0.28, p.secondaryRgb);
@@ -2996,6 +3118,15 @@
 
         if (!p.isAlive) {
           this.projectiles.splice(i, 1);
+        }
+      }
+
+      // Update radial explosion flashes.
+      for (let i = this.flashes.length - 1; i >= 0; i -= 1) {
+        const f = this.flashes[i];
+        f.life -= dt;
+        if (f.life <= 0) {
+          this.flashes.splice(i, 1);
         }
       }
 
@@ -3034,6 +3165,26 @@
     }
 
     render(ctx) {
+      // Explosion flash blooms.
+      if (this.flashes.length > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < this.flashes.length; i += 1) {
+          const f = this.flashes[i];
+          const t = Math.max(0, f.life / f.maxLife);
+          const r = f.radius * (1.25 - t * 0.4);
+          const grad = ctx.createRadialGradient(f.x, f.y, 0.5, f.x, f.y, r);
+          grad.addColorStop(0, rgba([255, 255, 255], t * 0.85));
+          grad.addColorStop(0.42, rgba(f.colorRgb, t * 0.6));
+          grad.addColorStop(1, rgba(f.colorRgb, 0));
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
       // Shockwave rings.
       for (let i = 0; i < this.rings.length; i += 1) {
         const r = this.rings[i];
@@ -3283,6 +3434,17 @@
       }
     }
 
+    flashEnergyEmpty() {
+      if (!this.hudEnergyPill) return;
+      this.hudEnergyPill.classList.remove('is-empty');
+      void this.hudEnergyPill.offsetWidth;
+      this.hudEnergyPill.classList.add('is-empty');
+      window.clearTimeout(this.energyPulseTimer);
+      this.energyPulseTimer = window.setTimeout(() => {
+        this.hudEnergyPill.classList.remove('is-empty');
+      }, 260);
+    }
+
     openInstructions() {
       if (!this.modal) return;
       this.isModalOpen = true;
@@ -3380,10 +3542,17 @@
         onProjectileAbsorbed: (_projectile, result) => {
           this.menu.updateEnergy(result.energy, result.maxEnergy, result.absorbedCount, true);
         },
+        onEnemyDestroyed: () => {
+          this.triggerScreenShake(7, 0.22);
+        },
         onPlayerHit: () => {
-          // Future shield / health / game-over mechanic hooks in here.
+          this.triggerScreenShake(4, 0.14);
         },
       });
+
+      this.shakeTimer = 0;
+      this.shakeDuration = 0;
+      this.shakeIntensity = 0;
 
       this.state = {
         width: 0,
@@ -3524,21 +3693,114 @@
       this.state.rafId = window.requestAnimationFrame(this.loop);
     }
 
+    triggerScreenShake(intensity, duration) {
+      this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
+      this.shakeDuration = Math.max(duration, 0.01);
+      this.shakeTimer = Math.max(this.shakeTimer, duration);
+    }
+
+    /**
+     * Releases all stored player energy as glowing homing projectiles aimed at
+     * nearby living enemies. Does nothing (with feedback) when storage is empty.
+     */
+    releasePlayerEnergy() {
+      const release = this.player.releaseAllEnergy();
+      if (!release) {
+        this.menu.flashEnergyEmpty();
+        return;
+      }
+
+      this.menu.updateEnergy(release.energy, release.maxEnergy, release.absorbedCount, true);
+
+      // Sort living enemies nearest-first so every projectile locks onto nearby threats.
+      const targets = this.enemies
+        .getEnemies()
+        .filter((e) => e.isAlive)
+        .sort((a, b) => a.distanceTo(this.player.x, this.player.y) - b.distanceTo(this.player.x, this.player.y));
+
+      const pCfg = CONFIG.projectiles;
+      this.projectiles.spawnRing(
+        this.player.x,
+        this.player.y,
+        this.player.radius * 0.9,
+        this.player.radius * 3.2,
+        0.28,
+        release.isOvercharged ? [253, 224, 71] : this.player.primaryRgb
+      );
+      this.triggerScreenShake(release.isOvercharged ? 5 : 2.8, 0.14);
+
+      for (let i = 0; i < release.launchOrigins.length; i += 1) {
+        const origin = release.launchOrigins[i];
+        const target = targets.length > 0 ? targets[i % targets.length] : null;
+
+        let baseAngle = -Math.PI * 0.5;
+        if (target) {
+          baseAngle = Math.atan2(target.y - origin.y, target.x - origin.x);
+        }
+
+        // Subtle angular fan when multiple projectiles share a target.
+        const spreadCount = release.launchOrigins.length;
+        const spreadOffset = spreadCount > 1 ? ((i / (spreadCount - 1)) - 0.5) * 0.34 : 0;
+        const shotAngle = baseAngle + spreadOffset;
+
+        this.projectiles.spawn({
+          x: origin.x,
+          y: origin.y,
+          dirX: Math.cos(shotAngle),
+          dirY: Math.sin(shotAngle),
+          speed: pCfg.playerSpeed,
+          radius: pCfg.playerRadius + (release.isOvercharged ? 1 : 0),
+          damage: pCfg.playerDamage + (release.isOvercharged ? 5 : 0),
+          faction: 'player',
+          ownerType: 'player',
+          target,
+          homingStrength: target ? pCfg.playerHomingStrength : 0,
+          maxBounces: pCfg.playerMaxBounces,
+          lifetime: pCfg.playerLifetime,
+          primaryRgb: origin.isGold ? [250, 204, 21] : [...this.player.primaryRgb],
+          secondaryRgb: [224, 242, 254],
+        });
+      }
+    }
+
     update(dt) {
       this.state.elapsedTime += dt;
       this.arena.update(dt);
+
+      if (this.shakeTimer > 0) {
+        this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+        if (this.shakeTimer === 0) {
+          this.shakeIntensity = 0;
+        }
+      }
 
       if (this.state.mode === 'playing') {
         const moveVector = this.input.getMovementVector();
         const isAbsorbHeld = this.input.isAbsorbHeld();
         this.player.update(dt, moveVector, this.state.metrics, isAbsorbHeld);
+
+        if (this.input.consumeReleaseRequest()) {
+          this.releasePlayerEnergy();
+        }
+
         this.enemies.update(dt, this.player, this.state.metrics, this.projectiles);
-        this.projectiles.update(dt, this.player, this.state.metrics);
+        this.projectiles.update(dt, this.player, this.enemies.getEnemies(), this.state.metrics);
       }
     }
 
     render() {
       this.ctx.clearRect(0, 0, this.state.width, this.state.height);
+
+      let shakeX = 0;
+      let shakeY = 0;
+      if (this.shakeTimer > 0 && this.shakeDuration > 0) {
+        const decay = this.shakeTimer / this.shakeDuration;
+        shakeX = (Math.random() - 0.5) * 2 * this.shakeIntensity * decay;
+        shakeY = (Math.random() - 0.5) * 2 * this.shakeIntensity * decay;
+      }
+
+      this.ctx.save();
+      this.ctx.translate(shakeX, shakeY);
       this.arena.render(this.ctx, this.state.elapsedTime);
 
       if (this.state.mode === 'playing') {
@@ -3546,6 +3808,7 @@
         this.projectiles.render(this.ctx);
         this.player.render(this.ctx);
       }
+      this.ctx.restore();
     }
 
     destroy() {
