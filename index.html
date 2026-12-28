@@ -137,9 +137,28 @@
     <!-- Minimal Arena HUD (shown after pressing Start Game) -->
     <div id="arena-hud" class="arena-hud is-hidden" aria-hidden="true">
       <div class="hud-top-row">
-        <div class="hud-pill">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="hud-level-label">SECTOR 01 — INITIATION</span>
+        <div class="hud-left-group">
+          <div class="hud-pill hud-sector-pill">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="hud-level-label">SECTOR 01 — INITIATION</span>
+          </div>
+
+          <div id="hud-health-pill" class="hud-pill hud-health" aria-live="polite" aria-label="Player health">
+            <div class="hud-stat-row">
+              <svg class="hud-hp-icon" viewBox="0 0 24 24" fill="currentColor" width="13" height="13" aria-hidden="true">
+                <path d="M12 2 4 6v6c0 5.5 3.4 9.7 8 11 4.6-1.3 8-5.5 8-11V6l-8-4Z"/>
+              </svg>
+              <span class="hud-stat-label">HP</span>
+              <span class="hud-energy-readout">
+                <span id="hud-hp-value" class="hud-hp-value">100</span>
+                <span class="hud-energy-sep">/</span>
+                <span id="hud-hp-max" class="hud-energy-max">100</span>
+              </span>
+            </div>
+            <div class="hud-hp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="hud-hp-progress">
+              <div id="hud-hp-fill" class="hud-hp-fill"></div>
+            </div>
+          </div>
         </div>
 
         <div id="hud-energy-pill" class="hud-pill hud-energy" aria-live="polite" aria-label="Stored energy">
@@ -163,10 +182,17 @@
           </div>
         </div>
 
-        <button id="back-menu-btn" class="hud-menu-btn" type="button">
-          <span>MENU</span>
-          <kbd>ESC</kbd>
-        </button>
+        <div class="hud-right-group">
+          <div id="hud-score-pill" class="hud-pill hud-score" aria-live="polite" aria-label="Score">
+            <span class="hud-stat-label">SCORE</span>
+            <span id="hud-score-value" class="hud-score-value">0000</span>
+          </div>
+
+          <button id="back-menu-btn" class="hud-menu-btn" type="button">
+            <span>MENU</span>
+            <kbd>ESC</kbd>
+          </button>
+        </div>
       </div>
       <div class="hud-control-hint" aria-label="Game controls">
         <span><kbd>WASD</kbd> / <kbd>ARROWS</kbd> MOVE</span>
@@ -174,6 +200,39 @@
         <span><kbd>SPACE</kbd> ABSORB</span>
         <span class="hint-sep" aria-hidden="true">·</span>
         <span><kbd>E</kbd> RELEASE</span>
+      </div>
+    </div>
+
+    <!-- End-of-Round Result Modal -->
+    <div id="result-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="result-title" aria-hidden="true">
+      <div class="modal-panel result-panel">
+        <div class="result-body">
+          <p id="result-eyebrow" class="modal-eyebrow">SECTOR REPORT</p>
+          <h2 id="result-title" class="result-title">SECTOR CLEARED</h2>
+          <div class="result-stats">
+            <div class="result-stat">
+              <span class="result-stat-label">SCORE</span>
+              <span id="result-score-value" class="result-stat-value">0000</span>
+            </div>
+            <div class="result-stat">
+              <span class="result-stat-label">ABSORBED</span>
+              <span id="result-absorbed-value" class="result-stat-value">0</span>
+            </div>
+            <div class="result-stat">
+              <span class="result-stat-label">HP LEFT</span>
+              <span id="result-hp-value" class="result-stat-value">100%</span>
+            </div>
+          </div>
+          <div class="result-actions">
+            <button id="result-retry-btn" class="btn btn-primary btn-compact" type="button">
+              <span class="btn-sheen" aria-hidden="true"></span>
+              <span class="btn-label">PLAY AGAIN</span>
+            </button>
+            <button id="result-menu-btn" class="btn btn-secondary btn-compact" type="button">
+              <span class="btn-label">MAIN MENU</span>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 

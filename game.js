@@ -43,6 +43,7 @@
       label: 'Striker',
       radius: 18,
       maxHp: 60,
+      scoreValue: 150,
       turnSpeed: 6.2,
       moveSpeed: 90,
       primaryRgb: [239, 68, 68], // scarlet red
@@ -69,6 +70,7 @@
       label: 'Bastion',
       radius: 25,
       maxHp: 120,
+      scoreValue: 300,
       turnSpeed: 3.4,
       moveSpeed: 54,
       primaryRgb: [249, 115, 22], // fiery amber-orange
@@ -95,6 +97,7 @@
       label: 'Raider',
       radius: 15,
       maxHp: 40,
+      scoreValue: 100,
       turnSpeed: 8.5,
       moveSpeed: 132,
       primaryRgb: [250, 204, 21], // warning gold
@@ -127,6 +130,36 @@
     3: 0.82,
     4: 0.74,
   };
+
+  /**
+   * Scales enemy projectile damage and score rewards per sector tier.
+   */
+  const LEVEL_DAMAGE_MULTIPLIER = {
+    1: 1.0,
+    2: 1.1,
+    3: 1.2,
+    4: 1.3,
+  };
+
+  const LEVEL_SCORE_MULTIPLIER = {
+    1: 1.0,
+    2: 1.25,
+    3: 1.5,
+    4: 1.75,
+  };
+
+  /**
+   * Deterministic projectile damage calculation for both player and enemy hits.
+   */
+  function calculateProjectileDamage(projectile, context = {}) {
+    const base = Math.max(0, Number(projectile.damage) || 0);
+    if (projectile.faction === 'player') {
+      const bonusMult = projectile.isOvercharged ? 1.25 : 1.0;
+      return Math.max(1, Math.round(base * bonusMult));
+    }
+    const levelMult = LEVEL_DAMAGE_MULTIPLIER[context.levelId] || 1.0;
+    return Math.max(1, Math.round(base * levelMult));
+  }
 
   /**
    * Formation layouts per sector using normalized frame coordinates (rx, ry).
@@ -196,6 +229,8 @@
       maxTrailParticles: 34,
       trailSpawnInterval: 0.022,
       maxEnergy: 8,
+      maxHp: 100,
+      invulnDuration: 1.15,
       orbOrbitRadius: 37,
       shieldRadius: 46,
       shieldMinActiveTime: 0.25,
@@ -1083,6 +1118,12 @@
       this.trailTimer = 0;
       this.hitFlash = 0;
 
+      // Player health & temporary invulnerability state.
+      this.maxHp = CONFIG.player.maxHp;
+      this.hp = this.maxHp;
+      this.isAlive = true;
+      this.invulnTimer = 0;
+
       // Energy storage & absorption shield state.
       this.energy = 0;
       this.maxEnergy = CONFIG.player.maxEnergy;
@@ -1104,6 +1145,56 @@
 
     triggerHitFeedback() {
       this.hitFlash = 1;
+    }
+
+    getHp() {
+      return this.hp;
+    }
+
+    getMaxHp() {
+      return this.maxHp;
+    }
+
+    getHealthRatio() {
+      return this.maxHp > 0 ? Math.max(0, Math.min(1, this.hp / this.maxHp)) : 0;
+    }
+
+    isInvulnerable() {
+      return this.invulnTimer > 0;
+    }
+
+    /**
+     * Applies damage to the player unless dead or temporarily invulnerable.
+     * Grants brief invulnerability and triggers damage feedback upon hit.
+     */
+    takeDamage(amount) {
+      if (!this.isAlive || this.isInvulnerable() || amount <= 0) {
+        return {
+          applied: false,
+          damage: 0,
+          hp: this.hp,
+          maxHp: this.maxHp,
+          isAlive: this.isAlive,
+        };
+      }
+
+      const appliedDamage = Math.max(1, Math.round(amount));
+      this.hp = Math.max(0, this.hp - appliedDamage);
+      this.hitFlash = 1;
+      this.invulnTimer = CONFIG.player.invulnDuration;
+
+      if (this.hp <= 0) {
+        this.isAlive = false;
+        this.shieldActive = false;
+      }
+
+      return {
+        applied: true,
+        damage: appliedDamage,
+        hp: this.hp,
+        maxHp: this.maxHp,
+        isAlive: this.isAlive,
+      };
     }
 
     isShieldActive() {
@@ -1238,6 +1329,9 @@
       this.speedRatio = 0;
       this.moveBlend = 0;
       this.hitFlash = 0;
+      this.hp = this.maxHp;
+      this.isAlive = true;
+      this.invulnTimer = 0;
       this.energy = 0;
       this.absorbedCount = 0;
       this.orbAngle = 0;
@@ -1346,6 +1440,9 @@
 
       if (this.hitFlash > 0) {
         this.hitFlash = Math.max(0, this.hitFlash - dt * 4.2);
+      }
+      if (this.invulnTimer > 0) {
+        this.invulnTimer = Math.max(0, this.invulnTimer - dt);
       }
 
       this.updateShield(dt, isAbsorbHeld);
@@ -1568,8 +1665,12 @@
       }
       ctx.restore();
 
-      // 4. Robotic chassis sprite with smooth banking tilt and pitch squash.
+      // 4. Robotic chassis sprite with smooth banking tilt, pitch squash, and invulnerability blink.
+      const invulnActive = this.invulnTimer > 0;
+      const blinkAlpha = invulnActive ? (Math.sin(this.animTime * 36) > 0 ? 1 : 0.36) : 1;
+
       ctx.save();
+      ctx.globalAlpha = blinkAlpha;
       ctx.translate(drawX, drawY);
       ctx.rotate(this.tilt);
       ctx.scale(1 - Math.abs(this.pitch) * 0.28, 1 + this.pitch * 0.45);
@@ -1580,6 +1681,20 @@
       this.drawHeadVisor(ctx, corePulse);
 
       ctx.restore();
+
+      // Temporary invulnerability phase halo after taking damage.
+      if (invulnActive) {
+        const invulnRatio = Math.min(1, this.invulnTimer / CONFIG.player.invulnDuration);
+        ctx.save();
+        ctx.strokeStyle = rgba([253, 224, 71], 0.35 + invulnRatio * 0.4);
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius + 11, -this.animTime * 3.5, -this.animTime * 3.5 + Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
 
       // 4b. Glowing orbiting energy orbs representing stored energy.
       this.drawEnergyOrbs(ctx, charge);
@@ -2638,6 +2753,7 @@
       this.speed = options.speed;
       this.radius = options.radius;
       this.damage = options.damage;
+      this.isOvercharged = Boolean(options.isOvercharged);
       this.faction = options.faction || 'enemy';
       this.ownerType = options.ownerType || 'drone';
       this.target = options.target || null;
@@ -3039,7 +3155,7 @@
       this.flashes.length = 0;
     }
 
-    update(dt, player, enemies, metrics) {
+    update(dt, player, enemies, metrics, levelId = 1) {
       const onWallBounce = (p, nx, ny) => {
         this.spawnRing(p.x, p.y, p.radius * 0.6, p.radius * 2.6, 0.22, p.secondaryRgb);
         this.spawnBurst(p.x, p.y, 5, nx, ny, 0.9, p.secondaryRgb, 130);
@@ -3061,8 +3177,14 @@
             if (!enemy.isAlive) continue;
             if (enemy.intersectsCircle(p.x, p.y, p.radius)) {
               p.isAlive = false;
-              enemy.takeDamage(p.damage);
-              this.spawnPopup(enemy.x, enemy.y - enemy.radius - 10, `-${p.damage}`, p.primaryRgb);
+              const dmg = calculateProjectileDamage(p, { levelId });
+              enemy.takeDamage(dmg);
+              this.spawnPopup(
+                enemy.x,
+                enemy.y - enemy.radius - 10,
+                `-${dmg}`,
+                p.isOvercharged ? [253, 224, 71] : p.primaryRgb
+              );
 
               if (!enemy.isAlive) {
                 this.spawnExplosion(enemy.x, enemy.y, enemy.spec.primaryRgb, [254, 240, 138], 1.65);
@@ -3079,6 +3201,7 @@
           p.isAlive &&
           p.faction === 'enemy' &&
           player &&
+          player.isAlive &&
           player.isShieldActive() &&
           player.isInAbsorbRange(p.x, p.y, p.radius)
         ) {
@@ -3103,16 +3226,27 @@
           p.isAlive &&
           p.faction === 'enemy' &&
           player &&
+          player.isAlive &&
           player.intersectsCircle(p.x, p.y, p.radius)
         ) {
           // Priority 2: Direct unshielded collision against the player robot.
-          p.isAlive = false;
-          this.spawnRing(p.x, p.y, p.radius, p.radius * 4.4, 0.28, p.secondaryRgb);
-          this.spawnBurst(p.x, p.y, 10, -p.dirX, -p.dirY, 1.4, p.primaryRgb, 175);
-          player.triggerHitFeedback();
-
-          if (typeof this.callbacks.onPlayerHit === 'function') {
-            this.callbacks.onPlayerHit(p);
+          if (player.isInvulnerable()) {
+            // Deflect harmlessly off the temporary invulnerability phase halo.
+            p.isAlive = false;
+            this.spawnRing(p.x, p.y, p.radius, p.radius * 3.0, 0.2, [253, 224, 71]);
+            this.spawnBurst(p.x, p.y, 5, -p.dirX, -p.dirY, 1.0, [253, 224, 71], 120);
+          } else {
+            p.isAlive = false;
+            const dmg = calculateProjectileDamage(p, { levelId });
+            const hitResult = player.takeDamage(dmg);
+            this.spawnRing(p.x, p.y, p.radius, p.radius * 4.4, 0.28, p.secondaryRgb);
+            this.spawnBurst(p.x, p.y, 10, -p.dirX, -p.dirY, 1.4, p.primaryRgb, 175);
+            if (hitResult.applied) {
+              this.spawnPopup(player.x, player.y - player.radius - 14, `-${hitResult.damage}`, [248, 113, 113]);
+              if (typeof this.callbacks.onPlayerHit === 'function') {
+                this.callbacks.onPlayerHit(p, hitResult);
+              }
+            }
           }
         }
 
@@ -3250,24 +3384,44 @@
   class EnemyManager {
     constructor() {
       this.enemies = [];
+      this.destructions = [];
     }
 
-    spawnForLevel(levelId, metrics) {
-      this.enemies = [];
-      if (!metrics) return;
-
-      const formation = LEVEL_FORMATIONS[levelId] || LEVEL_FORMATIONS[1];
-      const fireRateScale = LEVEL_FIRE_RATE_MULTIPLIER[levelId] || 1.0;
-      for (let i = 0; i < formation.length; i += 1) {
-        const slot = formation[i];
-        const enemy = new Enemy(slot.type, slot.rx, slot.ry, i, metrics);
-        enemy.setFireRateScale(fireRateScale);
-        this.enemies.push(enemy);
+    spawnDestruction(enemy) {
+      const shardCount = enemy.type === 'warden' ? 12 : enemy.type === 'drone' ? 9 : 7;
+      const shards = [];
+      for (let i = 0; i < shardCount; i += 1) {
+        const angle = (i / shardCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+        const speed = 90 + Math.random() * 195;
+        const size = 5 + Math.random() * (enemy.radius * 0.42);
+        shards.push({
+          x: enemy.x + Math.cos(angle) * (enemy.radius * 0.25),
+          y: enemy.y + Math.sin(angle) * (enemy.radius * 0.25),
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          rot: Math.random() * Math.PI * 2,
+          vRot: (Math.random() - 0.5) * 14,
+          size,
+          edgeColor: i % 2 === 0 ? enemy.spec.primaryRgb : enemy.spec.secondaryRgb,
+          hullColor: enemy.spec.hullTop,
+        });
       }
+
+      this.destructions.push({
+        x: enemy.x,
+        y: enemy.y,
+        radius: enemy.radius,
+        primaryRgb: enemy.spec.primaryRgb,
+        secondaryRgb: enemy.spec.secondaryRgb,
+        life: 0.72,
+        maxLife: 0.72,
+        shards,
+      });
     }
 
     clear() {
       this.enemies.length = 0;
+      this.destructions.length = 0;
     }
 
     handleResize(metrics) {
@@ -3280,15 +3434,74 @@
       for (let i = 0; i < this.enemies.length; i += 1) {
         this.enemies[i].update(dt, player, this.enemies, metrics, projectileManager);
       }
-      // Keep only living enemies in the active list.
+      // Trigger destruction debris animations for newly defeated enemies.
       for (let i = this.enemies.length - 1; i >= 0; i -= 1) {
         if (!this.enemies[i].isAlive) {
+          this.spawnDestruction(this.enemies[i]);
           this.enemies.splice(i, 1);
+        }
+      }
+
+      // Advance active enemy destruction animations.
+      for (let i = this.destructions.length - 1; i >= 0; i -= 1) {
+        const d = this.destructions[i];
+        d.life -= dt;
+        for (let j = 0; j < d.shards.length; j += 1) {
+          const s = d.shards[j];
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          s.vx *= Math.pow(0.14, dt);
+          s.vy *= Math.pow(0.14, dt);
+          s.rot += s.vRot * dt;
+        }
+        if (d.life <= 0) {
+          this.destructions.splice(i, 1);
         }
       }
     }
 
     render(ctx) {
+      // Draw spinning armor debris shards and rupture silhouettes.
+      for (let i = 0; i < this.destructions.length; i += 1) {
+        const d = this.destructions[i];
+        const ratio = Math.max(0, d.life / d.maxLife);
+        const progress = 1 - ratio;
+
+        // Expanding glowing fracture core.
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const coreR = d.radius * (0.6 + progress * 2.2);
+        const grad = ctx.createRadialGradient(d.x, d.y, 1, d.x, d.y, coreR);
+        grad.addColorStop(0, rgba([255, 251, 235], ratio * 0.72));
+        grad.addColorStop(0.45, rgba(d.primaryRgb, ratio * 0.42));
+        grad.addColorStop(1, rgba(d.secondaryRgb, 0));
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, coreR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Spinning angular metallic hull shards.
+        for (let j = 0; j < d.shards.length; j += 1) {
+          const s = d.shards[j];
+          ctx.save();
+          ctx.globalAlpha = ratio;
+          ctx.translate(s.x, s.y);
+          ctx.rotate(s.rot);
+          ctx.fillStyle = s.hullColor;
+          ctx.strokeStyle = rgba(s.edgeColor, 0.95);
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(s.size, 0);
+          ctx.lineTo(-s.size * 0.55, -s.size * 0.65);
+          ctx.lineTo(-s.size * 0.85, s.size * 0.45);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
       for (let i = 0; i < this.enemies.length; i += 1) {
         this.enemies[i].render(ctx);
       }
@@ -3324,7 +3537,27 @@
       this.hudEnergyFill = document.getElementById('hud-energy-fill');
       this.hudEnergyProgress = document.getElementById('hud-energy-progress');
       this.hudAbsorbedCount = document.getElementById('hud-absorbed-count');
+      this.hudHealthPill = document.getElementById('hud-health-pill');
+      this.hudHpValue = document.getElementById('hud-hp-value');
+      this.hudHpMax = document.getElementById('hud-hp-max');
+      this.hudHpFill = document.getElementById('hud-hp-fill');
+      this.hudHpProgress = document.getElementById('hud-hp-progress');
+      this.hudScorePill = document.getElementById('hud-score-pill');
+      this.hudScoreValue = document.getElementById('hud-score-value');
+
+      this.resultModal = document.getElementById('result-modal');
+      this.resultPanel = this.resultModal ? this.resultModal.querySelector('.result-panel') : null;
+      this.resultEyebrow = document.getElementById('result-eyebrow');
+      this.resultTitle = document.getElementById('result-title');
+      this.resultScoreValue = document.getElementById('result-score-value');
+      this.resultAbsorbedValue = document.getElementById('result-absorbed-value');
+      this.resultHpValue = document.getElementById('result-hp-value');
+      this.resultRetryBtn = document.getElementById('result-retry-btn');
+      this.resultMenuBtn = document.getElementById('result-menu-btn');
+
       this.energyPulseTimer = null;
+      this.healthPulseTimer = null;
+      this.scorePulseTimer = null;
 
       this.modal = document.getElementById('instructions-modal');
       this.closeModalBtn = document.getElementById('close-instructions-btn');
@@ -3366,6 +3599,20 @@
 
       if (this.modal) {
         this.modal.addEventListener('click', this.handleBackdropClick);
+      }
+
+      if (this.resultRetryBtn) {
+        this.resultRetryBtn.addEventListener('click', () => {
+          this.hideResult();
+          this.enterArenaStandby();
+        });
+      }
+
+      if (this.resultMenuBtn) {
+        this.resultMenuBtn.addEventListener('click', () => {
+          this.hideResult();
+          this.returnToMenu();
+        });
       }
 
       window.addEventListener('keydown', this.handleKeyDown);
@@ -3445,6 +3692,78 @@
       }, 260);
     }
 
+    updateHealth(hp, maxHp, damaged = false) {
+      const clamped = Math.max(0, Math.min(hp, maxHp));
+      const ratio = maxHp > 0 ? clamped / maxHp : 0;
+      const pct = ratio * 100;
+
+      if (this.hudHpValue) this.hudHpValue.textContent = String(clamped);
+      if (this.hudHpMax) this.hudHpMax.textContent = String(maxHp);
+      if (this.hudHpFill) this.hudHpFill.style.width = `${pct.toFixed(1)}%`;
+      if (this.hudHpProgress) {
+        this.hudHpProgress.setAttribute('aria-valuemax', String(maxHp));
+        this.hudHpProgress.setAttribute('aria-valuenow', String(clamped));
+      }
+      if (this.hudHealthPill) {
+        this.hudHealthPill.classList.toggle('is-warning', ratio <= 0.5 && ratio > 0.25);
+        this.hudHealthPill.classList.toggle('is-critical', ratio <= 0.25);
+        if (damaged) {
+          this.hudHealthPill.classList.remove('is-damaged');
+          void this.hudHealthPill.offsetWidth;
+          this.hudHealthPill.classList.add('is-damaged');
+          window.clearTimeout(this.healthPulseTimer);
+          this.healthPulseTimer = window.setTimeout(() => {
+            this.hudHealthPill.classList.remove('is-damaged');
+          }, 260);
+        }
+      }
+    }
+
+    updateScore(score, pulse = false) {
+      if (this.hudScoreValue) {
+        this.hudScoreValue.textContent = String(Math.max(0, Math.round(score))).padStart(4, '0');
+      }
+      if (pulse && this.hudScorePill) {
+        this.hudScorePill.classList.remove('is-scored');
+        void this.hudScorePill.offsetWidth;
+        this.hudScorePill.classList.add('is-scored');
+        window.clearTimeout(this.scorePulseTimer);
+        this.scorePulseTimer = window.setTimeout(() => {
+          this.hudScorePill.classList.remove('is-scored');
+        }, 200);
+      }
+    }
+
+    showResult({ victory, score, absorbedCount, hpPercent }) {
+      if (!this.resultModal) return;
+      if (this.resultPanel) {
+        this.resultPanel.classList.toggle('is-defeat', !victory);
+      }
+      if (this.resultEyebrow) {
+        this.resultEyebrow.textContent = victory ? 'SECTOR REPORT // VICTORY' : 'CORE OFFLINE // DEFEAT';
+      }
+      if (this.resultTitle) {
+        this.resultTitle.textContent = victory ? 'SECTOR CLEARED' : 'SYSTEM BREACHED';
+      }
+      if (this.resultScoreValue) {
+        this.resultScoreValue.textContent = String(Math.round(score)).padStart(4, '0');
+      }
+      if (this.resultAbsorbedValue) {
+        this.resultAbsorbedValue.textContent = String(absorbedCount);
+      }
+      if (this.resultHpValue) {
+        this.resultHpValue.textContent = `${Math.round(hpPercent)}%`;
+      }
+      this.resultModal.classList.remove('is-hidden');
+      this.resultModal.setAttribute('aria-hidden', 'false');
+    }
+
+    hideResult() {
+      if (!this.resultModal) return;
+      this.resultModal.classList.add('is-hidden');
+      this.resultModal.setAttribute('aria-hidden', 'true');
+    }
+
     openInstructions() {
       if (!this.modal) return;
       this.isModalOpen = true;
@@ -3484,6 +3803,7 @@
     }
 
     returnToMenu() {
+      this.hideResult();
       this.isInMenu = true;
 
       if (this.arenaHud) {
@@ -3542,17 +3862,37 @@
         onProjectileAbsorbed: (_projectile, result) => {
           this.menu.updateEnergy(result.energy, result.maxEnergy, result.absorbedCount, true);
         },
-        onEnemyDestroyed: () => {
-          this.triggerScreenShake(7, 0.22);
+        onEnemyDestroyed: (enemy) => {
+          const mult = LEVEL_SCORE_MULTIPLIER[this.state.selectedLevel.id] || 1.0;
+          const reward = Math.round((enemy.spec.scoreValue || 100) * mult);
+          this.state.score += reward;
+          this.menu.updateScore(this.state.score, true);
+          this.projectiles.spawnPopup(enemy.x, enemy.y - enemy.radius - 26, `+${reward}`, [253, 224, 71]);
+          this.triggerScreenShake(7.5, 0.24);
         },
-        onPlayerHit: () => {
-          this.triggerScreenShake(4, 0.14);
+        onPlayerHit: (_projectile, hitResult) => {
+          this.damageFlashAlpha = 0.42;
+          this.menu.updateHealth(hitResult.hp, hitResult.maxHp, true);
+          this.triggerScreenShake(5.5, 0.18);
+
+          if (!hitResult.isAlive && this.state.mode === 'playing') {
+            this.projectiles.spawnExplosion(
+              this.player.x,
+              this.player.y,
+              this.player.primaryRgb,
+              [248, 113, 113],
+              1.85
+            );
+            this.finishRound(false);
+          }
         },
       });
 
       this.shakeTimer = 0;
       this.shakeDuration = 0;
       this.shakeIntensity = 0;
+      this.damageFlashAlpha = 0;
+      this.victoryDelayTimer = 0;
 
       this.state = {
         width: 0,
@@ -3561,6 +3901,7 @@
         mode: 'menu',
         metrics: null,
         selectedLevel: LEVELS[1],
+        score: 0,
         elapsedTime: 0,
         deltaTime: 0,
         lastTimestamp: 0,
@@ -3576,17 +3917,31 @@
         },
         onStart: (level) => {
           this.state.selectedLevel = level;
+          this.state.score = 0;
           this.state.mode = 'playing';
+          this.damageFlashAlpha = 0;
+          this.victoryDelayTimer = 0;
+          this.shakeTimer = 0;
+          this.shakeIntensity = 0;
+          this.menu.hideResult();
           this.player.setTheme(level.accent);
           this.player.spawnAtDefault(this.state.metrics);
           this.menu.updateEnergy(0, this.player.getMaxEnergy(), 0, false);
+          this.menu.updateHealth(this.player.getHp(), this.player.getMaxHp(), false);
+          this.menu.updateScore(0, false);
           this.projectiles.clear();
           this.enemies.spawnForLevel(level.id, this.state.metrics);
           this.input.setEnabled(true);
         },
         onReturnToMenu: () => {
           this.state.mode = 'menu';
+          this.damageFlashAlpha = 0;
+          this.victoryDelayTimer = 0;
+          this.shakeTimer = 0;
+          this.shakeIntensity = 0;
           this.menu.updateEnergy(0, this.player.getMaxEnergy(), 0, false);
+          this.menu.updateHealth(this.player.getHp(), this.player.getMaxHp(), false);
+          this.menu.updateScore(0, false);
           this.projectiles.clear();
           this.enemies.clear();
           this.input.setEnabled(false);
@@ -3699,6 +4054,17 @@
       this.shakeTimer = Math.max(this.shakeTimer, duration);
     }
 
+    finishRound(victory) {
+      this.state.mode = 'ended';
+      this.input.setEnabled(false);
+      this.menu.showResult({
+        victory,
+        score: this.state.score,
+        absorbedCount: this.player.getAbsorbedCount(),
+        hpPercent: this.player.getHealthRatio() * 100,
+      });
+    }
+
     /**
      * Releases all stored player energy as glowing homing projectiles aimed at
      * nearby living enemies. Does nothing (with feedback) when storage is empty.
@@ -3750,7 +4116,8 @@
           dirY: Math.sin(shotAngle),
           speed: pCfg.playerSpeed,
           radius: pCfg.playerRadius + (release.isOvercharged ? 1 : 0),
-          damage: pCfg.playerDamage + (release.isOvercharged ? 5 : 0),
+          damage: pCfg.playerDamage,
+          isOvercharged: release.isOvercharged,
           faction: 'player',
           ownerType: 'player',
           target,
@@ -3774,6 +4141,10 @@
         }
       }
 
+      if (this.damageFlashAlpha > 0) {
+        this.damageFlashAlpha = Math.max(0, this.damageFlashAlpha - dt * 2.1);
+      }
+
       if (this.state.mode === 'playing') {
         const moveVector = this.input.getMovementVector();
         const isAbsorbHeld = this.input.isAbsorbHeld();
@@ -3784,7 +4155,27 @@
         }
 
         this.enemies.update(dt, this.player, this.state.metrics, this.projectiles);
-        this.projectiles.update(dt, this.player, this.enemies.getEnemies(), this.state.metrics);
+        this.projectiles.update(
+          dt,
+          this.player,
+          this.enemies.getEnemies(),
+          this.state.metrics,
+          this.state.selectedLevel.id
+        );
+
+        // Wait briefly after the final enemy falls so the explosion plays out cleanly.
+        if (this.enemies.getEnemies().length === 0 && this.player.isAlive) {
+          this.victoryDelayTimer += dt;
+          if (this.victoryDelayTimer >= 0.85) {
+            this.finishRound(true);
+          }
+        } else {
+          this.victoryDelayTimer = 0;
+        }
+      } else if (this.state.mode === 'ended') {
+        // Keep explosion debris and particles animating smoothly behind the result overlay.
+        this.enemies.update(dt, null, this.state.metrics, null);
+        this.projectiles.update(dt, null, [], this.state.metrics, this.state.selectedLevel.id);
       }
     }
 
@@ -3803,12 +4194,26 @@
       this.ctx.translate(shakeX, shakeY);
       this.arena.render(this.ctx, this.state.elapsedTime);
 
-      if (this.state.mode === 'playing') {
+      if (this.state.mode === 'playing' || this.state.mode === 'ended') {
         this.enemies.render(this.ctx);
         this.projectiles.render(this.ctx);
-        this.player.render(this.ctx);
+        if (this.player.isAlive) {
+          this.player.render(this.ctx);
+        }
       }
       this.ctx.restore();
+
+      // Subtle crimson screen-edge damage vignette pulse when the player is hit.
+      if (this.damageFlashAlpha > 0) {
+        const cx = this.state.width * 0.5;
+        const cy = this.state.height * 0.5;
+        const outerR = Math.hypot(this.state.width, this.state.height) * 0.55;
+        const dmgGrad = this.ctx.createRadialGradient(cx, cy, outerR * 0.35, cx, cy, outerR);
+        dmgGrad.addColorStop(0, 'rgba(239, 68, 68, 0)');
+        dmgGrad.addColorStop(1, `rgba(239, 68, 68, ${this.damageFlashAlpha.toFixed(3)})`);
+        this.ctx.fillStyle = dmgGrad;
+        this.ctx.fillRect(0, 0, this.state.width, this.state.height);
+      }
     }
 
     destroy() {
