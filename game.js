@@ -180,6 +180,16 @@
     4: 75,
   };
 
+  /**
+   * Progression objectives and completion bonus rewards per level.
+   */
+  const LEVEL_OBJECTIVES = {
+    1: { targetAbsorbed: 3, targetDefeats: 2, bonusBase: 500, timeBonusPerSec: 2 },
+    2: { targetAbsorbed: 0, targetDefeats: 4, bonusBase: 750, timeBonusPerSec: 4 },
+    3: { targetAbsorbed: 0, targetDefeats: 5, bonusBase: 1000, timeBonusPerSec: 5 },
+    4: { targetAbsorbed: 0, targetDefeats: 6, bonusBase: 1500, timeBonusPerSec: 6 },
+  };
+
   function formatCountdown(seconds) {
     const clamped = Math.max(0, Math.ceil(seconds));
     const mins = Math.floor(clamped / 60);
@@ -3629,6 +3639,11 @@
       this.hudTutorialBanner = document.getElementById('hud-tutorial-banner');
       this.hudTutorialStep = document.getElementById('hud-tutorial-step');
       this.hudTutorialText = document.getElementById('hud-tutorial-text');
+      this.hudObjectivesCard = document.getElementById('hud-objectives-card');
+      this.hudObjAbsorb = document.getElementById('hud-obj-absorb');
+      this.hudObjAbsorbVal = document.getElementById('hud-obj-absorb-val');
+      this.hudObjDefeat = document.getElementById('hud-obj-defeat');
+      this.hudObjDefeatVal = document.getElementById('hud-obj-defeat-val');
       this.lastRenderedSecond = -1;
       this.lastTutorialKey = '';
 
@@ -3637,9 +3652,14 @@
       this.resultEyebrow = document.getElementById('result-eyebrow');
       this.resultTitle = document.getElementById('result-title');
       this.resultScoreValue = document.getElementById('result-score-value');
+      this.resultBonusStat = document.getElementById('result-bonus-stat');
+      this.resultBonusValue = document.getElementById('result-bonus-value');
       this.resultAbsorbedValue = document.getElementById('result-absorbed-value');
-      this.resultHpValue = document.getElementById('result-hp-value');
+      this.resultDefeatedValue = document.getElementById('result-defeated-value');
+      this.resultNextBtn = document.getElementById('result-next-btn');
+      this.resultNextLabel = document.getElementById('result-next-label');
       this.resultRetryBtn = document.getElementById('result-retry-btn');
+      this.resultRetryLabel = document.getElementById('result-retry-label');
       this.resultMenuBtn = document.getElementById('result-menu-btn');
 
       this.energyPulseTimer = null;
@@ -3686,6 +3706,17 @@
 
       if (this.modal) {
         this.modal.addEventListener('click', this.handleBackdropClick);
+      }
+
+      if (this.resultNextBtn) {
+        this.resultNextBtn.addEventListener('click', () => {
+          const nextId = this.selectedLevel.id + 1;
+          if (LEVELS[nextId]) {
+            this.applyLevel(nextId);
+            this.hideResult();
+            this.enterArenaStandby();
+          }
+        });
       }
 
       if (this.resultRetryBtn) {
@@ -3870,14 +3901,45 @@
       }
     }
 
-    showResult({ victory, score, absorbedCount, hpPercent, reason }) {
+    updateObjectives({ visible, absorbed, targetAbsorbed, defeated, targetDefeats }) {
+      if (!this.hudObjectivesCard) return;
+      if (!visible) {
+        this.hudObjectivesCard.classList.add('is-hidden');
+        return;
+      }
+
+      this.hudObjectivesCard.classList.remove('is-hidden');
+
+      if (this.hudObjAbsorb && this.hudObjAbsorbVal) {
+        const showAbsorb = targetAbsorbed > 0;
+        this.hudObjAbsorb.style.display = showAbsorb ? 'flex' : 'none';
+        if (showAbsorb) {
+          const done = absorbed >= targetAbsorbed;
+          this.hudObjAbsorb.classList.toggle('is-done', done);
+          this.hudObjAbsorbVal.textContent = `${Math.min(absorbed, targetAbsorbed)} / ${targetAbsorbed}`;
+        }
+      }
+
+      if (this.hudObjDefeat && this.hudObjDefeatVal) {
+        const done = defeated >= targetDefeats;
+        this.hudObjDefeat.classList.toggle('is-done', done);
+        this.hudObjDefeatVal.textContent = `${Math.min(defeated, targetDefeats)} / ${targetDefeats}`;
+      }
+    }
+
+    showResult({ victory, level, score, bonusScore = 0, absorbedCount, defeatedCount, reason }) {
       if (!this.resultModal) return;
+      const levelId = level ? level.id : 1;
+      const nextLevel = LEVELS[levelId + 1] || null;
+
       if (this.resultPanel) {
         this.resultPanel.classList.toggle('is-defeat', !victory);
       }
       if (this.resultEyebrow) {
         if (victory) {
-          this.resultEyebrow.textContent = 'SECTOR REPORT // VICTORY';
+          this.resultEyebrow.textContent = levelId === 1
+            ? 'ABSORPTION TRAINING // CLEARED'
+            : `SECTOR 0${levelId} // VICTORY`;
         } else if (reason === 'timeout') {
           this.resultEyebrow.textContent = 'TIMER DEPLETED // DEFEAT';
         } else {
@@ -3886,7 +3948,7 @@
       }
       if (this.resultTitle) {
         if (victory) {
-          this.resultTitle.textContent = 'SECTOR CLEARED';
+          this.resultTitle.textContent = `LEVEL ${levelId} COMPLETE`;
         } else if (reason === 'timeout') {
           this.resultTitle.textContent = 'TIME EXPIRED';
         } else {
@@ -3896,11 +3958,25 @@
       if (this.resultScoreValue) {
         this.resultScoreValue.textContent = String(Math.round(score)).padStart(4, '0');
       }
+      if (this.resultBonusStat && this.resultBonusValue) {
+        this.resultBonusStat.classList.toggle('is-hidden', !victory || bonusScore <= 0);
+        this.resultBonusValue.textContent = `+${Math.round(bonusScore)}`;
+      }
       if (this.resultAbsorbedValue) {
         this.resultAbsorbedValue.textContent = String(absorbedCount);
       }
-      if (this.resultHpValue) {
-        this.resultHpValue.textContent = `${Math.round(hpPercent)}%`;
+      if (this.resultDefeatedValue) {
+        this.resultDefeatedValue.textContent = String(defeatedCount);
+      }
+      if (this.resultNextBtn && this.resultNextLabel) {
+        const showNext = victory && Boolean(nextLevel);
+        this.resultNextBtn.classList.toggle('is-hidden', !showNext);
+        if (showNext) {
+          this.resultNextLabel.textContent = `CONTINUE TO LEVEL ${nextLevel.id}`;
+        }
+      }
+      if (this.resultRetryLabel) {
+        this.resultRetryLabel.textContent = `REPLAY LEVEL ${levelId}`;
       }
       this.resultModal.classList.remove('is-hidden');
       this.resultModal.setAttribute('aria-hidden', 'false');
@@ -4009,18 +4085,21 @@
       this.projectiles = new ProjectileManager({
         onProjectileAbsorbed: (_projectile, result) => {
           this.menu.updateEnergy(result.energy, result.maxEnergy, result.absorbedCount, true);
+          this.refreshObjectivesHud();
           if (this.tutorial.active) {
             this.tutorial.hasAbsorbed = true;
             this.refreshTutorialPrompt();
           }
         },
         onEnemyDestroyed: (enemy) => {
+          this.state.defeatedCount += 1;
           const mult = LEVEL_SCORE_MULTIPLIER[this.state.selectedLevel.id] || 1.0;
           const reward = Math.round((enemy.spec.scoreValue || 100) * mult);
           this.state.score += reward;
           this.menu.updateScore(this.state.score, true);
           this.projectiles.spawnPopup(enemy.x, enemy.y - enemy.radius - 26, `+${reward}`, [253, 224, 71]);
           this.triggerScreenShake(7.5, 0.24);
+          this.refreshObjectivesHud();
           if (this.tutorial.active) {
             this.refreshTutorialPrompt();
           }
@@ -4062,6 +4141,7 @@
         metrics: null,
         selectedLevel: LEVELS[1],
         score: 0,
+        defeatedCount: 0,
         timeRemaining: LEVEL_TIME_LIMITS[1],
         elapsedTime: 0,
         deltaTime: 0,
@@ -4079,6 +4159,7 @@
         onStart: (level) => {
           this.state.selectedLevel = level;
           this.state.score = 0;
+          this.state.defeatedCount = 0;
           this.state.timeRemaining = LEVEL_TIME_LIMITS[level.id] || 90;
           this.state.mode = 'playing';
           this.damageFlashAlpha = 0;
@@ -4100,17 +4181,20 @@
           };
           this.projectiles.clear();
           this.enemies.spawnForLevel(level.id, this.state.metrics);
+          this.refreshObjectivesHud();
           this.refreshTutorialPrompt();
           this.input.setEnabled(true);
         },
         onReturnToMenu: () => {
           this.state.mode = 'menu';
+          this.state.defeatedCount = 0;
           this.damageFlashAlpha = 0;
           this.victoryDelayTimer = 0;
           this.shakeTimer = 0;
           this.shakeIntensity = 0;
           this.tutorial.active = false;
           this.menu.updateTutorial({ visible: false });
+          this.menu.updateObjectives({ visible: false });
           this.menu.updateEnergy(0, this.player.getMaxEnergy(), 0, false);
           this.menu.updateHealth(this.player.getHp(), this.player.getMaxHp(), false);
           this.menu.updateScore(0, false);
@@ -4267,19 +4351,58 @@
       }
     }
 
+    refreshObjectivesHud() {
+      const obj = LEVEL_OBJECTIVES[this.state.selectedLevel.id];
+      if (!obj || this.state.mode !== 'playing') {
+        this.menu.updateObjectives({ visible: false });
+        return;
+      }
+
+      this.menu.updateObjectives({
+        visible: true,
+        absorbed: this.player.getAbsorbedCount(),
+        targetAbsorbed: obj.targetAbsorbed,
+        defeated: this.state.defeatedCount,
+        targetDefeats: obj.targetDefeats,
+      });
+    }
+
+    areObjectivesComplete() {
+      const obj = LEVEL_OBJECTIVES[this.state.selectedLevel.id];
+      if (!obj) {
+        return this.enemies.getEnemies().length === 0;
+      }
+      const absorbedDone = this.player.getAbsorbedCount() >= obj.targetAbsorbed;
+      const defeatsDone = this.state.defeatedCount >= obj.targetDefeats;
+      return absorbedDone && defeatsDone;
+    }
+
     finishRound(victory, reason = '') {
       this.state.mode = 'ended';
       this.input.setEnabled(false);
       this.menu.updateControlStates(false);
-      if (!victory) {
+
+      let bonusScore = 0;
+      if (victory) {
+        const obj = LEVEL_OBJECTIVES[this.state.selectedLevel.id];
+        if (obj) {
+          const timeBonus = Math.round(Math.max(0, this.state.timeRemaining) * obj.timeBonusPerSec);
+          bonusScore = obj.bonusBase + timeBonus;
+          this.state.score += bonusScore;
+          this.menu.updateScore(this.state.score, true);
+        }
+      } else {
         this.menu.updateTutorial({ visible: false });
       }
+
       this.menu.showResult({
         victory,
         reason,
+        level: this.state.selectedLevel,
         score: this.state.score,
+        bonusScore,
         absorbedCount: this.player.getAbsorbedCount(),
-        hpPercent: this.player.getHealthRatio() * 100,
+        defeatedCount: this.state.defeatedCount,
       });
     }
 
@@ -4394,8 +4517,8 @@
           this.state.selectedLevel.id
         );
 
-        // Wait briefly after the final enemy falls so the explosion plays out cleanly.
-        if (this.enemies.getEnemies().length === 0 && this.player.isAlive) {
+        // Wait briefly after objectives are achieved so the final explosion plays out cleanly.
+        if (this.areObjectivesComplete() && this.player.isAlive) {
           this.victoryDelayTimer += dt;
           if (this.victoryDelayTimer >= 0.85) {
             this.finishRound(true);

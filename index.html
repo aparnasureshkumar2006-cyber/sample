@@ -200,19 +200,37 @@
           </div>
         </div>
 
-        <!-- Right Zone: Score & Menu -->
+        <!-- Right Zone: Score, Objectives & Menu -->
         <div class="hud-right-group">
-          <div id="hud-score-pill" class="hud-pill hud-score" aria-live="polite" aria-label="Score">
-            <div class="hud-score-meta">
-              <span class="hud-stat-label">SCORE</span>
-              <span id="hud-score-value" class="hud-score-value">0000</span>
+          <div class="hud-right-top">
+            <div id="hud-score-pill" class="hud-pill hud-score" aria-live="polite" aria-label="Score">
+              <div class="hud-score-meta">
+                <span class="hud-stat-label">SCORE</span>
+                <span id="hud-score-value" class="hud-score-value">0000</span>
+              </div>
             </div>
+
+            <button id="back-menu-btn" class="hud-menu-btn" type="button">
+              <span>MENU</span>
+              <kbd>ESC</kbd>
+            </button>
           </div>
 
-          <button id="back-menu-btn" class="hud-menu-btn" type="button">
-            <span>MENU</span>
-            <kbd>ESC</kbd>
-          </button>
+          <div id="hud-objectives-card" class="hud-pill hud-objectives is-hidden" aria-live="polite" aria-label="Level objectives">
+            <div class="hud-obj-header">
+              <span class="hud-stat-label">OBJECTIVES</span>
+            </div>
+            <div id="hud-obj-absorb" class="hud-obj-row">
+              <span class="hud-obj-check" aria-hidden="true"></span>
+              <span class="hud-obj-label">ABSORB</span>
+              <span id="hud-obj-absorb-val" class="hud-obj-val">0 / 3</span>
+            </div>
+            <div id="hud-obj-defeat" class="hud-obj-row">
+              <span class="hud-obj-check" aria-hidden="true"></span>
+              <span class="hud-obj-label">DEFEAT</span>
+              <span id="hud-obj-defeat-val" class="hud-obj-val">0 / 2</span>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -250,21 +268,28 @@
               <span class="result-stat-label">SCORE</span>
               <span id="result-score-value" class="result-stat-value">0000</span>
             </div>
+            <div id="result-bonus-stat" class="result-stat result-stat-bonus">
+              <span class="result-stat-label">BONUS</span>
+              <span id="result-bonus-value" class="result-stat-value">+0</span>
+            </div>
             <div class="result-stat">
               <span class="result-stat-label">ABSORBED</span>
               <span id="result-absorbed-value" class="result-stat-value">0</span>
             </div>
             <div class="result-stat">
-              <span class="result-stat-label">HP LEFT</span>
-              <span id="result-hp-value" class="result-stat-value">100%</span>
+              <span class="result-stat-label">DEFEATED</span>
+              <span id="result-defeated-value" class="result-stat-value">0</span>
             </div>
           </div>
           <div class="result-actions">
-            <button id="result-retry-btn" class="btn btn-primary btn-compact" type="button">
+            <button id="result-next-btn" class="btn btn-primary btn-compact is-hidden" type="button">
               <span class="btn-sheen" aria-hidden="true"></span>
-              <span class="btn-label">PLAY AGAIN</span>
+              <span id="result-next-label" class="btn-label">CONTINUE TO LEVEL 2</span>
             </button>
-            <button id="result-menu-btn" class="btn btn-secondary btn-compact" type="button">
+            <button id="result-retry-btn" class="btn btn-secondary btn-compact" type="button">
+              <span id="result-retry-label" class="btn-label">REPLAY LEVEL 1</span>
+            </button>
+            <button id="result-menu-btn" class="btn btn-tertiary" type="button">
               <span class="btn-label">MAIN MENU</span>
             </button>
           </div>
