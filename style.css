@@ -691,8 +691,11 @@ body {
 }
 
 .hud-energy {
-  gap: 8px;
-  padding: 7px 16px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  min-width: 178px;
+  padding: 7px 14px 8px;
   border-color: rgba(var(--accent-rgb), 0.62);
   box-shadow: 0 0 18px rgba(var(--accent-rgb), 0.18);
   transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
@@ -700,11 +703,23 @@ body {
               border-color 0.2s ease;
 }
 
+.hud-energy-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
 .hud-energy.is-charging {
-  transform: scale(1.09);
+  transform: scale(1.07);
   border-color: rgba(224, 242, 254, 0.95);
   box-shadow: 0 0 28px rgba(var(--accent-rgb), 0.65),
               inset 0 0 14px rgba(var(--accent-rgb), 0.32);
+}
+
+.hud-energy.is-full {
+  border-color: rgba(250, 204, 21, 0.88);
+  box-shadow: 0 0 24px rgba(250, 204, 21, 0.35),
+              0 0 14px rgba(var(--accent-rgb), 0.3);
 }
 
 .hud-energy-icon {
@@ -712,19 +727,92 @@ body {
   filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.85));
 }
 
+.hud-energy.is-full .hud-energy-icon {
+  color: #fde047;
+  filter: drop-shadow(0 0 8px rgba(250, 204, 21, 0.9));
+}
+
 .hud-energy-label {
-  color: rgba(203, 213, 225, 0.8);
-  font-size: 0.62rem;
+  color: rgba(203, 213, 225, 0.82);
+  font-size: 0.6rem;
   letter-spacing: 0.18em;
 }
 
+.hud-energy-readout {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+}
+
 .hud-energy-value {
-  min-width: 1.4ch;
+  min-width: 1.1ch;
   text-align: right;
   font-size: 0.92rem;
   font-weight: 800;
   color: #f0f9ff;
   text-shadow: 0 0 12px rgba(var(--accent-rgb), 0.75);
+}
+
+.hud-energy-sep,
+.hud-energy-max {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: rgba(148, 163, 184, 0.8);
+}
+
+.hud-energy-badge {
+  display: none;
+  padding: 1px 5px;
+  font-size: 0.54rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #1c1303;
+  background: #fde047;
+  border-radius: 3px;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.7);
+}
+
+.hud-energy.is-full .hud-energy-badge {
+  display: inline-flex;
+  align-items: center;
+}
+
+.hud-energy-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hud-energy-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.hud-energy-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent) 0%, #e0f2fe 100%);
+  box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.75);
+  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.25s ease;
+}
+
+.hud-energy.is-full .hud-energy-fill {
+  background: linear-gradient(90deg, var(--accent) 0%, #fde047 100%);
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.85);
+}
+
+.hud-absorbed-count {
+  font-size: 0.56rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: rgba(148, 163, 184, 0.82);
+  white-space: nowrap;
 }
 
 @media (max-width: 560px) {

@@ -143,11 +143,24 @@
         </div>
 
         <div id="hud-energy-pill" class="hud-pill hud-energy" aria-live="polite" aria-label="Stored energy">
-          <svg class="hud-energy-icon" viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true">
-            <polygon points="13 2 3 14 11 14 10 22 21 10 13 10 13 2"/>
-          </svg>
-          <span class="hud-energy-label">ENERGY</span>
-          <span id="hud-energy-value" class="hud-energy-value">0</span>
+          <div class="hud-energy-row">
+            <svg class="hud-energy-icon" viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true">
+              <polygon points="13 2 3 14 11 14 10 22 21 10 13 10 13 2"/>
+            </svg>
+            <span class="hud-energy-label">ENERGY</span>
+            <span class="hud-energy-readout">
+              <span id="hud-energy-value" class="hud-energy-value">0</span>
+              <span class="hud-energy-sep">/</span>
+              <span id="hud-energy-max" class="hud-energy-max">8</span>
+            </span>
+            <span id="hud-energy-badge" class="hud-energy-badge" aria-hidden="true">MAX</span>
+          </div>
+          <div class="hud-energy-meta">
+            <div class="hud-energy-bar" role="progressbar" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0" id="hud-energy-progress">
+              <div id="hud-energy-fill" class="hud-energy-fill"></div>
+            </div>
+            <span id="hud-absorbed-count" class="hud-absorbed-count">ABS 0</span>
+          </div>
         </div>
 
         <button id="back-menu-btn" class="hud-menu-btn" type="button">
