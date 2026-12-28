@@ -54,6 +54,21 @@
       convergingStreakCount: 16,
       parallaxStrength: 18,
     },
+    player: {
+      collisionRadius: 22,
+      wallMargin: 8,
+      bottomOffsetRatio: 0.16,
+      bottomOffsetMin: 74,
+      maxSpeed: 390,
+      acceleration: 2600,
+      deceleration: 2100,
+      hoverAmplitude: 2.6,
+      hoverFrequency: 3.1,
+      maxTiltRadians: 0.24,
+      maxTrailParticles: 34,
+      trailSpawnInterval: 0.022,
+      showHitbox: false,
+    },
     palette: {
       bgCenter: '#0d1830',
       bgMid: '#070d1b',
@@ -697,6 +712,649 @@
   }
 
   /**
+   * Tracks keyboard movement input (WASD and Arrow keys) with safe focus resets.
+   */
+  class InputController {
+    constructor() {
+      this.keys = new Set();
+      this.isEnabled = false;
+
+      this.handleKeyDown = this.handleKeyDown.bind(this);
+      this.handleKeyUp = this.handleKeyUp.bind(this);
+      this.handleBlur = this.handleBlur.bind(this);
+    }
+
+    init() {
+      window.addEventListener('keydown', this.handleKeyDown);
+      window.addEventListener('keyup', this.handleKeyUp);
+      window.addEventListener('blur', this.handleBlur);
+    }
+
+    setEnabled(enabled) {
+      this.isEnabled = enabled;
+      if (!enabled) {
+        this.keys.clear();
+      }
+    }
+
+    isMovementCode(code) {
+      return (
+        code === 'ArrowUp' ||
+        code === 'ArrowDown' ||
+        code === 'ArrowLeft' ||
+        code === 'ArrowRight' ||
+        code === 'KeyW' ||
+        code === 'KeyA' ||
+        code === 'KeyS' ||
+        code === 'KeyD'
+      );
+    }
+
+    handleKeyDown(event) {
+      if (!this.isEnabled) return;
+      if (this.isMovementCode(event.code)) {
+        event.preventDefault();
+        this.keys.add(event.code);
+      }
+    }
+
+    handleKeyUp(event) {
+      if (this.keys.has(event.code)) {
+        this.keys.delete(event.code);
+      }
+    }
+
+    handleBlur() {
+      this.keys.clear();
+    }
+
+    getMovementVector() {
+      if (!this.isEnabled) {
+        return { x: 0, y: 0 };
+      }
+
+      let x = 0;
+      let y = 0;
+
+      if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) x -= 1;
+      if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) x += 1;
+      if (this.keys.has('ArrowUp') || this.keys.has('KeyW')) y -= 1;
+      if (this.keys.has('ArrowDown') || this.keys.has('KeyS')) y += 1;
+
+      const length = Math.hypot(x, y);
+      if (length > 1) {
+        x /= length;
+        y /= length;
+      }
+
+      return { x, y };
+    }
+
+    destroy() {
+      window.removeEventListener('keydown', this.handleKeyDown);
+      window.removeEventListener('keyup', this.handleKeyUp);
+      window.removeEventListener('blur', this.handleBlur);
+      this.keys.clear();
+    }
+  }
+
+  /**
+   * Futuristic robotic player character with smooth movement, arena clamping
+   * (including chamfered corners), idle/move animations, and accurate circle collision.
+   */
+  class Player {
+    constructor() {
+      this.x = 0;
+      this.y = 0;
+      this.vx = 0;
+      this.vy = 0;
+      this.radius = CONFIG.player.collisionRadius;
+
+      this.facingX = 0;
+      this.facingY = -1;
+      this.tilt = 0;
+      this.pitch = 0;
+      this.speedRatio = 0;
+      this.animTime = 0;
+      this.ringAngle = 0;
+      this.moveBlend = 0;
+
+      this.primaryRgb = [...ACCENT_THEMES.cyan.primary];
+      this.secondaryRgb = [...ACCENT_THEMES.cyan.secondary];
+      this.targetTheme = ACCENT_THEMES.cyan;
+
+      this.trail = [];
+      this.trailTimer = 0;
+      this.isInitialized = false;
+    }
+
+    setTheme(accentKey) {
+      this.targetTheme = ACCENT_THEMES[accentKey] || ACCENT_THEMES.cyan;
+    }
+
+    spawnAtDefault(metrics) {
+      if (!metrics) return;
+      const bottomOffset = Math.max(
+        CONFIG.player.bottomOffsetMin,
+        metrics.frameHeight * CONFIG.player.bottomOffsetRatio
+      );
+      this.x = metrics.centerX;
+      this.y = metrics.frameY + metrics.frameHeight - bottomOffset;
+      this.vx = 0;
+      this.vy = 0;
+      this.tilt = 0;
+      this.pitch = 0;
+      this.speedRatio = 0;
+      this.moveBlend = 0;
+      this.trail.length = 0;
+      this.clampToArena(metrics);
+      this.isInitialized = true;
+    }
+
+    clampToArena(metrics) {
+      if (!metrics) return;
+
+      const pad = this.radius + CONFIG.player.wallMargin;
+      const minX = metrics.frameX + pad;
+      const maxX = metrics.frameX + metrics.frameWidth - pad;
+      const minY = metrics.frameY + pad;
+      const maxY = metrics.frameY + metrics.frameHeight - pad;
+
+      // Handle degenerate very small viewports cleanly.
+      if (minX >= maxX) {
+        this.x = metrics.centerX;
+        this.vx = 0;
+      } else if (this.x < minX) {
+        this.x = minX;
+        if (this.vx < 0) this.vx = 0;
+      } else if (this.x > maxX) {
+        this.x = maxX;
+        if (this.vx > 0) this.vx = 0;
+      }
+
+      if (minY >= maxY) {
+        this.y = metrics.centerY;
+        this.vy = 0;
+      } else if (this.y < minY) {
+        this.y = minY;
+        if (this.vy < 0) this.vy = 0;
+      } else if (this.y > maxY) {
+        this.y = maxY;
+        if (this.vy > 0) this.vy = 0;
+      }
+
+      // Enforce accurate clamping against the four 45-degree chamfered corners.
+      const chamfer = Math.min(
+        CONFIG.arena.chamferSize,
+        metrics.frameWidth * 0.25,
+        metrics.frameHeight * 0.25
+      );
+      const offsetLimit = chamfer + pad * Math.SQRT2;
+      const right = metrics.frameX + metrics.frameWidth;
+      const bottom = metrics.frameY + metrics.frameHeight;
+
+      const corners = [
+        { ox: this.x - metrics.frameX, oy: this.y - metrics.frameY, nx: 1, ny: 1 }, // top-left
+        { ox: right - this.x, oy: this.y - metrics.frameY, nx: -1, ny: 1 }, // top-right
+        { ox: right - this.x, oy: bottom - this.y, nx: -1, ny: -1 }, // bottom-right
+        { ox: this.x - metrics.frameX, oy: bottom - this.y, nx: 1, ny: -1 }, // bottom-left
+      ];
+
+      for (let i = 0; i < corners.length; i += 1) {
+        const corner = corners[i];
+        const sum = corner.ox + corner.oy;
+        if (sum < offsetLimit) {
+          const push = (offsetLimit - sum) * 0.5;
+          this.x += corner.nx * push;
+          this.y += corner.ny * push;
+
+          // Remove only the velocity component directed into the diagonal corner wall.
+          const invSqrt2 = Math.SQRT1_2;
+          const unx = corner.nx * invSqrt2;
+          const uny = corner.ny * invSqrt2;
+          const vn = this.vx * unx + this.vy * uny;
+          if (vn < 0) {
+            this.vx -= vn * unx;
+            this.vy -= vn * uny;
+          }
+        }
+      }
+    }
+
+    update(dt, inputVector, metrics) {
+      const cfg = CONFIG.player;
+      this.animTime += dt;
+
+      const colorLerp = Math.min(1, dt * 6);
+      lerpColor(this.primaryRgb, this.targetTheme.primary, colorLerp);
+      lerpColor(this.secondaryRgb, this.targetTheme.secondary, colorLerp);
+
+      const hasInput = Math.abs(inputVector.x) > 0.001 || Math.abs(inputVector.y) > 0.001;
+
+      // Smooth acceleration toward target velocity and crisp deceleration on release.
+      if (hasInput) {
+        const targetVx = inputVector.x * cfg.maxSpeed;
+        const targetVy = inputVector.y * cfg.maxSpeed;
+        const maxDelta = cfg.acceleration * dt;
+
+        const dvx = targetVx - this.vx;
+        const dvy = targetVy - this.vy;
+        const dvLen = Math.hypot(dvx, dvy);
+
+        if (dvLen <= maxDelta || dvLen === 0) {
+          this.vx = targetVx;
+          this.vy = targetVy;
+        } else {
+          this.vx += (dvx / dvLen) * maxDelta;
+          this.vy += (dvy / dvLen) * maxDelta;
+        }
+
+        // Clamp top speed cleanly.
+        const currentSpeed = Math.hypot(this.vx, this.vy);
+        if (currentSpeed > cfg.maxSpeed) {
+          this.vx = (this.vx / currentSpeed) * cfg.maxSpeed;
+          this.vy = (this.vy / currentSpeed) * cfg.maxSpeed;
+        }
+      } else {
+        const currentSpeed = Math.hypot(this.vx, this.vy);
+        const drop = cfg.deceleration * dt;
+        if (currentSpeed <= drop || currentSpeed === 0) {
+          this.vx = 0;
+          this.vy = 0;
+        } else {
+          const factor = (currentSpeed - drop) / currentSpeed;
+          this.vx *= factor;
+          this.vy *= factor;
+        }
+      }
+
+      this.x += this.vx * dt;
+      this.y += this.vy * dt;
+      this.clampToArena(metrics);
+
+      const speed = Math.hypot(this.vx, this.vy);
+      this.speedRatio = Math.min(1, speed / cfg.maxSpeed);
+      this.moveBlend = lerp(this.moveBlend, this.speedRatio, Math.min(1, dt * 10));
+
+      if (speed > 20) {
+        this.facingX = lerp(this.facingX, this.vx / speed, Math.min(1, dt * 12));
+        this.facingY = lerp(this.facingY, this.vy / speed, Math.min(1, dt * 12));
+      }
+
+      // Dynamic banking tilt and pitch driven by lateral/vertical velocity.
+      const targetTilt = (this.vx / cfg.maxSpeed) * cfg.maxTiltRadians;
+      const targetPitch = (this.vy / cfg.maxSpeed) * 0.1;
+      this.tilt = lerp(this.tilt, targetTilt, Math.min(1, dt * 12));
+      this.pitch = lerp(this.pitch, targetPitch, Math.min(1, dt * 12));
+
+      // Ring spins gently while idle and faster during movement.
+      this.ringAngle += dt * (0.65 + this.moveBlend * 2.2);
+
+      this.updateTrail(dt, speed);
+    }
+
+    updateTrail(dt, speed) {
+      const cfg = CONFIG.player;
+      for (let i = this.trail.length - 1; i >= 0; i -= 1) {
+        const p = this.trail[i];
+        p.life -= dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        if (p.life <= 0) {
+          this.trail.splice(i, 1);
+        }
+      }
+
+      if (speed > 45) {
+        this.trailTimer += dt;
+        while (this.trailTimer >= cfg.trailSpawnInterval) {
+          this.trailTimer -= cfg.trailSpawnInterval;
+          if (this.trail.length >= cfg.maxTrailParticles) {
+            this.trail.shift();
+          }
+
+          // Spawn twin thruster exhaust particles aligned opposite to travel.
+          const nx = this.vx / speed;
+          const ny = this.vy / speed;
+          const perpX = -ny;
+          const perpY = nx;
+          const side = Math.random() > 0.5 ? 1 : -1;
+          const spread = (Math.random() - 0.5) * 4;
+
+          this.trail.push({
+            x: this.x - nx * 16 + perpX * (side * 8 + spread),
+            y: this.y - ny * 16 + perpY * (side * 8 + spread),
+            vx: -nx * (35 + Math.random() * 45) + (Math.random() - 0.5) * 18,
+            vy: -ny * (35 + Math.random() * 45) + (Math.random() - 0.5) * 18,
+            life: 0.24 + Math.random() * 0.16,
+            maxLife: 0.4,
+            size: 2.2 + Math.random() * 2.4,
+            useSecondary: Math.random() > 0.55,
+          });
+        }
+      } else {
+        this.trailTimer = 0;
+      }
+    }
+
+    /**
+     * Returns the exact circular collision volume in logical canvas coordinates.
+     */
+    getCollider() {
+      return {
+        type: 'circle',
+        x: this.x,
+        y: this.y,
+        radius: this.radius,
+      };
+    }
+
+    /**
+     * Accurate circle-to-circle collision check (squared distance, no sqrt).
+     */
+    intersectsCircle(cx, cy, cr) {
+      const dx = this.x - cx;
+      const dy = this.y - cy;
+      const combined = this.radius + cr;
+      return dx * dx + dy * dy <= combined * combined;
+    }
+
+    /**
+     * Accurate circle-to-axis-aligned-rectangle collision check.
+     */
+    intersectsRect(rx, ry, rw, rh) {
+      const closestX = Math.max(rx, Math.min(this.x, rx + rw));
+      const closestY = Math.max(ry, Math.min(this.y, ry + rh));
+      const dx = this.x - closestX;
+      const dy = this.y - closestY;
+      return dx * dx + dy * dy <= this.radius * this.radius;
+    }
+
+    /**
+     * Exact Euclidean distance from the player collider center to a point.
+     */
+    distanceTo(px, py) {
+      return Math.hypot(this.x - px, this.y - py);
+    }
+
+    render(ctx) {
+      if (!this.isInitialized) return;
+
+      const cfg = CONFIG.player;
+      const idleWeight = 1 - this.moveBlend * 0.65;
+      const hoverOffset =
+        Math.sin(this.animTime * cfg.hoverFrequency) * cfg.hoverAmplitude * idleWeight;
+      const corePulse = 0.78 + 0.22 * Math.sin(this.animTime * (3.4 + this.moveBlend * 4.5));
+
+      const drawX = this.x;
+      const drawY = this.y + hoverOffset;
+
+      // 1. Movement thruster wake trail (drawn behind the robot).
+      this.drawTrail(ctx);
+
+      // 2. Soft floating ground/energy shadow anchored to collider center.
+      ctx.save();
+      const shadowScale = 1 - hoverOffset * 0.02 + this.moveBlend * 0.06;
+      const shadowGrad = ctx.createRadialGradient(
+        this.x,
+        this.y + 10,
+        2,
+        this.x,
+        this.y + 10,
+        this.radius * 1.35 * shadowScale
+      );
+      shadowGrad.addColorStop(0, rgba(this.primaryRgb, 0.24));
+      shadowGrad.addColorStop(0.55, rgba(this.primaryRgb, 0.08));
+      shadowGrad.addColorStop(1, rgba(this.primaryRgb, 0));
+      ctx.fillStyle = shadowGrad;
+      ctx.beginPath();
+      ctx.ellipse(
+        this.x,
+        this.y + 10,
+        this.radius * 1.15 * shadowScale,
+        this.radius * 0.7 * shadowScale,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+      ctx.restore();
+
+      // 3. Subtle rotating absorption containment ring (aligned accurately with collider).
+      ctx.save();
+      ctx.translate(this.x, this.y);
+      ctx.rotate(this.ringAngle);
+      ctx.strokeStyle = rgba(this.primaryRgb, 0.26 + this.moveBlend * 0.24);
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < 3; i += 1) {
+        const start = (i * Math.PI * 2) / 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, this.radius + 7, start, start + 0.75);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // 4. Robotic chassis sprite with smooth banking tilt and pitch squash.
+      ctx.save();
+      ctx.translate(drawX, drawY);
+      ctx.rotate(this.tilt);
+      ctx.scale(1 - Math.abs(this.pitch) * 0.28, 1 + this.pitch * 0.45);
+
+      this.drawThrusters(ctx, corePulse);
+      this.drawArmorWings(ctx);
+      this.drawTorso(ctx, corePulse);
+      this.drawHeadVisor(ctx, corePulse);
+
+      ctx.restore();
+
+      // 5. Optional debug hitbox visualization (controlled by CONFIG.player.showHitbox).
+      if (cfg.showHitbox) {
+        ctx.save();
+        ctx.strokeStyle = '#4ade80';
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#4ade80';
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    drawTrail(ctx) {
+      if (this.trail.length === 0) return;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < this.trail.length; i += 1) {
+        const p = this.trail[i];
+        const ratio = Math.max(0, p.life / p.maxLife);
+        const color = p.useSecondary ? this.secondaryRgb : this.primaryRgb;
+
+        ctx.fillStyle = rgba(color, ratio * 0.38);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * ratio * 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    drawThrusters(ctx, corePulse) {
+      const flicker = 0.85 + 0.3 * Math.sin(this.animTime * 28);
+      const flameLength = (8 + this.moveBlend * 15) * flicker;
+      const flameWidth = 4.2 + this.moveBlend * 1.8;
+
+      const pods = [-10, 10];
+      for (let i = 0; i < pods.length; i += 1) {
+        const px = pods[i];
+        const lateralBoost = (px < 0 && this.vx > 20) || (px > 0 && this.vx < -20) ? 1.28 : 0.92;
+        const len = flameLength * lateralBoost;
+
+        // Thruster exhaust plume.
+        const plumeGrad = ctx.createLinearGradient(px, 14, px, 14 + len);
+        plumeGrad.addColorStop(0, rgba([240, 249, 255], 0.92 * corePulse));
+        plumeGrad.addColorStop(0.35, rgba(this.primaryRgb, 0.82));
+        plumeGrad.addColorStop(1, rgba(this.secondaryRgb, 0));
+
+        ctx.fillStyle = plumeGrad;
+        ctx.beginPath();
+        ctx.moveTo(px - flameWidth, 14);
+        ctx.lineTo(px + flameWidth, 14);
+        ctx.lineTo(px, 14 + len);
+        ctx.closePath();
+        ctx.fill();
+
+        // Thruster nozzle housing.
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = rgba(this.primaryRgb, 0.55);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(px - 4.5, 10, 9, 6, 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    drawArmorWings(ctx) {
+      const wingBreath = Math.sin(this.animTime * 3.1) * 0.9 + this.moveBlend * 1.6;
+
+      const drawSide = (sign) => {
+        ctx.save();
+        ctx.scale(sign, 1);
+
+        const grad = ctx.createLinearGradient(6, -12, 24, 10);
+        grad.addColorStop(0, '#334155');
+        grad.addColorStop(0.55, '#1e293b');
+        grad.addColorStop(1, '#0f172a');
+
+        // Swept robotic shoulder/wing stabilizer.
+        ctx.fillStyle = grad;
+        ctx.strokeStyle = rgba(this.primaryRgb, 0.68);
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(8, -10);
+        ctx.lineTo(20 + wingBreath, -2);
+        ctx.lineTo(22 + wingBreath, 9);
+        ctx.lineTo(13, 13);
+        ctx.lineTo(7, 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Glowing trim strip on the outer wing edge.
+        ctx.strokeStyle = rgba(this.primaryRgb, 0.85);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(16 + wingBreath, -2);
+        ctx.lineTo(19.5 + wingBreath, 7);
+        ctx.stroke();
+
+        ctx.restore();
+      };
+
+      drawSide(-1);
+      drawSide(1);
+    }
+
+    drawTorso(ctx, corePulse) {
+      // Main armored hexagonal robot torso.
+      const bodyGrad = ctx.createLinearGradient(-13, -18, 13, 16);
+      bodyGrad.addColorStop(0, '#475569');
+      bodyGrad.addColorStop(0.32, '#1e293b');
+      bodyGrad.addColorStop(0.75, '#0f172a');
+      bodyGrad.addColorStop(1, '#020617');
+
+      ctx.fillStyle = bodyGrad;
+      ctx.strokeStyle = rgba(this.primaryRgb, 0.85);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -20);
+      ctx.lineTo(12, -13);
+      ctx.lineTo(14, 5);
+      ctx.lineTo(8, 15);
+      ctx.lineTo(-8, 15);
+      ctx.lineTo(-14, 5);
+      ctx.lineTo(-12, -13);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Subtle metallic panel line.
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.18)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-10, 4);
+      ctx.lineTo(-5, 9);
+      ctx.lineTo(5, 9);
+      ctx.lineTo(10, 4);
+      ctx.stroke();
+
+      // Central absorption energy core.
+      ctx.save();
+      ctx.shadowColor = rgba(this.primaryRgb, 0.9);
+      ctx.shadowBlur = 12 * corePulse + this.moveBlend * 6;
+
+      ctx.fillStyle = '#07111f';
+      ctx.beginPath();
+      ctx.arc(0, 1, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      const coreGrad = ctx.createRadialGradient(0, 1, 0.5, 0, 1, 5.8);
+      coreGrad.addColorStop(0, '#f0f9ff');
+      coreGrad.addColorStop(0.45, rgba(this.primaryRgb, 0.95));
+      coreGrad.addColorStop(1, rgba(this.secondaryRgb, 0.2));
+      ctx.fillStyle = coreGrad;
+      ctx.beginPath();
+      ctx.arc(0, 1, 5.2 * (0.9 + corePulse * 0.12), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawHeadVisor(ctx, corePulse) {
+      // Forward armored helmet dome.
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, -18.5);
+      ctx.lineTo(7.5, -13);
+      ctx.lineTo(6.5, -7.5);
+      ctx.lineTo(-6.5, -7.5);
+      ctx.lineTo(-7.5, -13);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing futuristic visor bar.
+      ctx.save();
+      ctx.shadowColor = rgba(this.primaryRgb, 0.95);
+      ctx.shadowBlur = 8;
+      ctx.strokeStyle = rgba([224, 242, 254], 0.92 * corePulse);
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-5, -12.2);
+      ctx.quadraticCurveTo(0, -14.8, 5, -12.2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Twin micro-antenna stabilizer fins.
+      ctx.strokeStyle = rgba(this.secondaryRgb, 0.8);
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(-6, -15);
+      ctx.lineTo(-10, -21);
+      ctx.moveTo(6, -15);
+      ctx.lineTo(10, -21);
+      ctx.stroke();
+    }
+  }
+
+  /**
    * Controls the main menu UI, level selection, instructions modal, and view state.
    */
   class MenuController {
@@ -840,6 +1498,10 @@
       if (this.startBtn) {
         this.startBtn.focus();
       }
+
+      if (this.callbacks && typeof this.callbacks.onReturnToMenu === 'function') {
+        this.callbacks.onReturnToMenu();
+      }
     }
 
     handleBackdropClick(event) {
@@ -874,11 +1536,15 @@
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
       this.arena = new ArenaRenderer();
+      this.input = new InputController();
+      this.player = new Player();
 
       this.state = {
         width: 0,
         height: 0,
         dpr: 1,
+        mode: 'menu',
+        metrics: null,
         selectedLevel: LEVELS[1],
         elapsedTime: 0,
         deltaTime: 0,
@@ -891,10 +1557,18 @@
         onLevelChange: (level) => {
           this.state.selectedLevel = level;
           this.arena.setTheme(level.accent);
+          this.player.setTheme(level.accent);
         },
         onStart: (level) => {
           this.state.selectedLevel = level;
-          // Future gameplay launch hook for the selected sector.
+          this.state.mode = 'playing';
+          this.player.setTheme(level.accent);
+          this.player.spawnAtDefault(this.state.metrics);
+          this.input.setEnabled(true);
+        },
+        onReturnToMenu: () => {
+          this.state.mode = 'menu';
+          this.input.setEnabled(false);
         },
       });
 
@@ -910,6 +1584,7 @@
         return;
       }
 
+      this.input.init();
       this.menu.init();
       this.handleResize();
 
@@ -935,7 +1610,12 @@
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       const metrics = computeMetrics(this.state.width, this.state.height);
+      this.state.metrics = metrics;
       this.arena.resize(metrics, dpr);
+
+      if (this.player.isInitialized) {
+        this.player.clampToArena(metrics);
+      }
 
       this.render();
     }
@@ -950,6 +1630,7 @@
     handleVisibilityChange() {
       if (document.hidden) {
         this.state.lastTimestamp = 0;
+        this.input.handleBlur();
       }
     }
 
@@ -989,17 +1670,25 @@
     update(dt) {
       this.state.elapsedTime += dt;
       this.arena.update(dt);
-      // Future gameplay systems update here.
+
+      if (this.state.mode === 'playing') {
+        const moveVector = this.input.getMovementVector();
+        this.player.update(dt, moveVector, this.state.metrics);
+      }
     }
 
     render() {
       this.ctx.clearRect(0, 0, this.state.width, this.state.height);
       this.arena.render(this.ctx, this.state.elapsedTime);
-      // Future gameplay rendering layers draw here.
+
+      if (this.state.mode === 'playing') {
+        this.player.render(this.ctx);
+      }
     }
 
     destroy() {
       this.stop();
+      this.input.destroy();
       this.menu.destroy();
       window.removeEventListener('resize', this.handleResize);
       window.removeEventListener('pointermove', this.handlePointerMove);

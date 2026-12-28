@@ -134,16 +134,21 @@
       </div>
     </section>
 
-    <!-- Minimal Arena Standby Bar (shown after pressing Start Game) -->
+    <!-- Minimal Arena HUD (shown after pressing Start Game) -->
     <div id="arena-hud" class="arena-hud is-hidden" aria-hidden="true">
-      <div class="hud-pill">
-        <span class="status-dot" aria-hidden="true"></span>
-        <span id="hud-level-label">SECTOR 01 — INITIATION</span>
+      <div class="hud-top-row">
+        <div class="hud-pill">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="hud-level-label">SECTOR 01 — INITIATION</span>
+        </div>
+        <button id="back-menu-btn" class="hud-menu-btn" type="button">
+          <span>MENU</span>
+          <kbd>ESC</kbd>
+        </button>
       </div>
-      <button id="back-menu-btn" class="hud-menu-btn" type="button">
-        <span>MENU</span>
-        <kbd>ESC</kbd>
-      </button>
+      <div class="hud-control-hint" aria-label="Movement controls">
+        <span><kbd>WASD</kbd> / <kbd>ARROWS</kbd> MOVE</span>
+      </div>
     </div>
 
     <!-- Instructions Modal -->

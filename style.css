@@ -636,19 +636,53 @@ body {
 }
 
 /* ===========================
-   Arena Standby HUD
+   Arena HUD
    =========================== */
 .arena-hud {
   position: absolute;
-  top: clamp(16px, 3vw, 28px);
-  left: clamp(16px, 3vw, 28px);
-  right: clamp(16px, 3vw, 28px);
+  inset: 0;
   z-index: 12;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(16px, 3vw, 28px);
+  pointer-events: none;
+  transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s ease;
+}
+
+.hud-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s ease;
+  pointer-events: none;
+}
+
+.hud-control-hint {
+  align-self: center;
+  padding: 5px 14px;
+  font-family: var(--font-display);
+  font-size: 0.62rem;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  color: rgba(203, 213, 225, 0.72);
+  background: rgba(7, 13, 27, 0.54);
+  border: 1px solid rgba(var(--accent-rgb), 0.24);
+  border-radius: 999px;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.hud-control-hint kbd {
+  font-family: var(--font-body);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 0 5px;
+  color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.12);
+  border: 1px solid rgba(var(--accent-rgb), 0.32);
+  border-radius: 3px;
 }
 
 .arena-hud.is-hidden {
@@ -660,6 +694,7 @@ body {
 
 .hud-pill,
 .hud-menu-btn {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 9px;
