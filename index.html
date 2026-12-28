@@ -4,12 +4,234 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Projectile Absorb</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;800;900&family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main class="game-container" aria-label="Projectile Absorb">
     <canvas id="game-canvas" aria-label="Projectile Absorb arena canvas"></canvas>
+
+    <!-- Main Title Screen Overlay -->
+    <section id="main-menu" class="menu-overlay" aria-label="Main Menu">
+      <div class="menu-shell">
+        <header class="title-block">
+          <div class="status-badge">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>TACTICAL ARENA // CORE ONLINE</span>
+          </div>
+          <h1 class="game-title" data-text="PROJECTILE ABSORB">
+            <span class="title-line title-top">PROJECTILE</span>
+            <span class="title-line title-bottom">ABSORB</span>
+          </h1>
+          <div class="title-divider" aria-hidden="true">
+            <span class="divider-line"></span>
+            <span class="divider-core"></span>
+            <span class="divider-line"></span>
+          </div>
+          <p class="game-subtitle">Channel incoming fire. Charge the core. Survive the surge.</p>
+        </header>
+
+        <!-- Primary Actions -->
+        <div class="menu-actions">
+          <button id="start-btn" class="btn btn-primary" type="button">
+            <span class="btn-sheen" aria-hidden="true"></span>
+            <span class="btn-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+                <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.86-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z"/>
+              </svg>
+            </span>
+            <span class="btn-label">START GAME</span>
+          </button>
+
+          <button id="instructions-btn" class="btn btn-secondary" type="button" aria-haspopup="dialog" aria-controls="instructions-modal">
+            <span class="btn-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
+                <circle cx="12" cy="12" r="10"/>
+                <path d="M12 16v-4"/>
+                <path d="M12 8h.01"/>
+              </svg>
+            </span>
+            <span class="btn-label">INSTRUCTIONS</span>
+          </button>
+        </div>
+
+        <!-- Level Selection Area -->
+        <div class="level-section">
+          <div class="section-header">
+            <span class="section-line" aria-hidden="true"></span>
+            <span class="section-title">SELECT SECTOR</span>
+            <span class="section-line" aria-hidden="true"></span>
+          </div>
+
+          <div id="level-grid" class="level-grid" role="radiogroup" aria-label="Select Level">
+            <button class="level-card is-selected" type="button" role="radio" aria-checked="true" data-level="1" data-accent="cyan">
+              <span class="level-card-glow" aria-hidden="true"></span>
+              <span class="level-top">
+                <span class="level-num">01</span>
+                <span class="level-tag">EASY</span>
+              </span>
+              <span class="level-name">INITIATION</span>
+              <span class="level-meter" aria-label="Difficulty 1 of 4">
+                <span class="meter-pip is-active"></span>
+                <span class="meter-pip"></span>
+                <span class="meter-pip"></span>
+                <span class="meter-pip"></span>
+              </span>
+            </button>
+
+            <button class="level-card" type="button" role="radio" aria-checked="false" data-level="2" data-accent="blue">
+              <span class="level-card-glow" aria-hidden="true"></span>
+              <span class="level-top">
+                <span class="level-num">02</span>
+                <span class="level-tag">NORMAL</span>
+              </span>
+              <span class="level-name">VELOCITY</span>
+              <span class="level-meter" aria-label="Difficulty 2 of 4">
+                <span class="meter-pip is-active"></span>
+                <span class="meter-pip is-active"></span>
+                <span class="meter-pip"></span>
+                <span class="meter-pip"></span>
+              </span>
+            </button>
+
+            <button class="level-card" type="button" role="radio" aria-checked="false" data-level="3" data-accent="violet">
+              <span class="level-card-glow" aria-hidden="true"></span>
+              <span class="level-top">
+                <span class="level-num">03</span>
+                <span class="level-tag">HARD</span>
+              </span>
+              <span class="level-name">OVERLOAD</span>
+              <span class="level-meter" aria-label="Difficulty 3 of 4">
+                <span class="meter-pip is-active"></span>
+                <span class="meter-pip is-active"></span>
+                <span class="meter-pip is-active"></span>
+                <span class="meter-pip"></span>
+              </span>
+            </button>
+
+            <button class="level-card" type="button" role="radio" aria-checked="false" data-level="4" data-accent="magenta">
+              <span class="level-card-glow" aria-hidden="true"></span>
+              <span class="level-top">
+                <span class="level-num">04</span>
+                <span class="level-tag">EXTREME</span>
+              </span>
+              <span class="level-name">SINGULARITY</span>
+              <span class="level-meter" aria-label="Difficulty 4 of 4">
+                <span class="meter-pip is-active"></span>
+                <span class="meter-pip is-active"></span>
+                <span class="meter-pip is-active"></span>
+                <span class="meter-pip is-active"></span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <footer class="menu-footer">
+          <span id="selected-summary" class="selected-summary">READY // SECTOR 01 — INITIATION</span>
+        </footer>
+      </div>
+    </section>
+
+    <!-- Minimal Arena Standby Bar (shown after pressing Start Game) -->
+    <div id="arena-hud" class="arena-hud is-hidden" aria-hidden="true">
+      <div class="hud-pill">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="hud-level-label">SECTOR 01 — INITIATION</span>
+      </div>
+      <button id="back-menu-btn" class="hud-menu-btn" type="button">
+        <span>MENU</span>
+        <kbd>ESC</kbd>
+      </button>
+    </div>
+
+    <!-- Instructions Modal -->
+    <div id="instructions-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="instructions-title" aria-hidden="true">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <div>
+            <p class="modal-eyebrow">SYSTEM BRIEFING</p>
+            <h2 id="instructions-title" class="modal-title">HOW TO PLAY</h2>
+          </div>
+          <button id="close-instructions-btn" class="modal-close" type="button" aria-label="Close instructions">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20">
+              <path d="M18 6 6 18"/>
+              <path d="m6 6 12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="modal-body">
+          <ul class="instruction-list">
+            <li class="instruction-item">
+              <span class="instruction-icon icon-cyan" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                  <circle cx="12" cy="12" r="3"/>
+                  <path d="M12 2v4m0 12v4M2 12h4m12 0h4"/>
+                </svg>
+              </span>
+              <div>
+                <h3>Intercept &amp; Absorb</h3>
+                <p>Guide the energy core inside the arena to absorb compatible incoming projectiles and build charge.</p>
+              </div>
+            </li>
+
+            <li class="instruction-item">
+              <span class="instruction-icon icon-blue" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                  <path d="m5 9-3 3 3 3"/>
+                  <path d="m9 5 3-3 3 3"/>
+                  <path d="m15 19-3 3-3-3"/>
+                  <path d="m19 9 3 3-3 3"/>
+                  <path d="M2 12h20"/>
+                  <path d="M12 2v20"/>
+                </svg>
+              </span>
+              <div>
+                <h3>Stay Mobile</h3>
+                <p>Use smooth positioning around the perimeter to line up chains and keep clear escape paths open.</p>
+              </div>
+            </li>
+
+            <li class="instruction-item">
+              <span class="instruction-icon icon-violet" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                  <path d="M12 2 4 6v6c0 5.5 3.4 9.7 8 11 4.6-1.3 8-5.5 8-11V6l-8-4Z"/>
+                  <path d="M12 8v4"/>
+                  <path d="M12 16h.01"/>
+                </svg>
+              </span>
+              <div>
+                <h3>Evade Critical Bursts</h3>
+                <p>Watch for high-energy hazards that disrupt your absorption field and drain shield integrity.</p>
+              </div>
+            </li>
+
+            <li class="instruction-item">
+              <span class="instruction-icon icon-magenta" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+                </svg>
+              </span>
+              <div>
+                <h3>Conquer Higher Sectors</h3>
+                <p>Select a sector from 01 to 04 to scale intensity, projectile speed, and arena surge patterns.</p>
+              </div>
+            </li>
+          </ul>
+        </div>
+
+        <div class="modal-footer">
+          <button id="modal-confirm-btn" class="btn btn-primary btn-compact" type="button">
+            <span class="btn-sheen" aria-hidden="true"></span>
+            <span class="btn-label">GOT IT</span>
+          </button>
+        </div>
+      </div>
+    </div>
   </main>
+
   <script src="game.js" defer></script>
 </body>
 </html>
