@@ -134,21 +134,17 @@
       </div>
     </section>
 
-    <!-- Minimal Arena HUD (shown after pressing Start Game) -->
+    <!-- Arena HUD (shown during gameplay) -->
     <div id="arena-hud" class="arena-hud is-hidden" aria-hidden="true">
       <div class="hud-top-row">
+        <!-- Left Zone: Player Vitals (Health & Stored Energy) -->
         <div class="hud-left-group">
-          <div class="hud-pill hud-sector-pill">
-            <span class="status-dot" aria-hidden="true"></span>
-            <span id="hud-level-label">SECTOR 01 — INITIATION</span>
-          </div>
-
-          <div id="hud-health-pill" class="hud-pill hud-health" aria-live="polite" aria-label="Player health">
+          <div id="hud-health-pill" class="hud-pill hud-card hud-health" aria-live="polite" aria-label="Player health">
             <div class="hud-stat-row">
               <svg class="hud-hp-icon" viewBox="0 0 24 24" fill="currentColor" width="13" height="13" aria-hidden="true">
                 <path d="M12 2 4 6v6c0 5.5 3.4 9.7 8 11 4.6-1.3 8-5.5 8-11V6l-8-4Z"/>
               </svg>
-              <span class="hud-stat-label">HP</span>
+              <span class="hud-stat-label">HEALTH</span>
               <span class="hud-energy-readout">
                 <span id="hud-hp-value" class="hud-hp-value">100</span>
                 <span class="hud-energy-sep">/</span>
@@ -159,33 +155,53 @@
               <div id="hud-hp-fill" class="hud-hp-fill"></div>
             </div>
           </div>
-        </div>
 
-        <div id="hud-energy-pill" class="hud-pill hud-energy" aria-live="polite" aria-label="Stored energy">
-          <div class="hud-energy-row">
-            <svg class="hud-energy-icon" viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true">
-              <polygon points="13 2 3 14 11 14 10 22 21 10 13 10 13 2"/>
-            </svg>
-            <span class="hud-energy-label">ENERGY</span>
-            <span class="hud-energy-readout">
-              <span id="hud-energy-value" class="hud-energy-value">0</span>
-              <span class="hud-energy-sep">/</span>
-              <span id="hud-energy-max" class="hud-energy-max">8</span>
-            </span>
-            <span id="hud-energy-badge" class="hud-energy-badge" aria-hidden="true">MAX</span>
-          </div>
-          <div class="hud-energy-meta">
-            <div class="hud-energy-bar" role="progressbar" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0" id="hud-energy-progress">
-              <div id="hud-energy-fill" class="hud-energy-fill"></div>
+          <div id="hud-energy-pill" class="hud-pill hud-card hud-energy" aria-live="polite" aria-label="Stored energy">
+            <div class="hud-energy-row">
+              <svg class="hud-energy-icon" viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true">
+                <polygon points="13 2 3 14 11 14 10 22 21 10 13 10 13 2"/>
+              </svg>
+              <span class="hud-energy-label">ENERGY</span>
+              <span class="hud-energy-readout">
+                <span id="hud-energy-value" class="hud-energy-value">0</span>
+                <span class="hud-energy-sep">/</span>
+                <span id="hud-energy-max" class="hud-energy-max">8</span>
+              </span>
+              <span id="hud-energy-badge" class="hud-energy-badge" aria-hidden="true">MAX</span>
             </div>
-            <span id="hud-absorbed-count" class="hud-absorbed-count">ABS 0</span>
+            <div class="hud-energy-meta">
+              <div class="hud-energy-bar" role="progressbar" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0" id="hud-energy-progress">
+                <div id="hud-energy-fill" class="hud-energy-fill"></div>
+              </div>
+              <span id="hud-absorbed-count" class="hud-absorbed-count">ABS 0</span>
+            </div>
           </div>
         </div>
 
+        <!-- Center Zone: Current Level & Countdown Timer -->
+        <div class="hud-center-group">
+          <div class="hud-pill hud-timer-card" id="hud-timer-pill" aria-live="off" aria-label="Countdown timer">
+            <div class="hud-level-row">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="hud-level-label" class="hud-level-text">LEVEL 01 · INITIATION</span>
+            </div>
+            <div class="hud-timer-row">
+              <svg class="hud-timer-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"/>
+                <path d="M12 7v5l3 2"/>
+              </svg>
+              <span id="hud-timer-value" class="hud-timer-value">01:30</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Zone: Score & Menu -->
         <div class="hud-right-group">
           <div id="hud-score-pill" class="hud-pill hud-score" aria-live="polite" aria-label="Score">
-            <span class="hud-stat-label">SCORE</span>
-            <span id="hud-score-value" class="hud-score-value">0000</span>
+            <div class="hud-score-meta">
+              <span class="hud-stat-label">SCORE</span>
+              <span id="hud-score-value" class="hud-score-value">0000</span>
+            </div>
           </div>
 
           <button id="back-menu-btn" class="hud-menu-btn" type="button">
@@ -194,12 +210,27 @@
           </button>
         </div>
       </div>
-      <div class="hud-control-hint" aria-label="Game controls">
-        <span><kbd>WASD</kbd> / <kbd>ARROWS</kbd> MOVE</span>
-        <span class="hint-sep" aria-hidden="true">·</span>
-        <span><kbd>SPACE</kbd> ABSORB</span>
-        <span class="hint-sep" aria-hidden="true">·</span>
-        <span><kbd>E</kbd> RELEASE</span>
+
+      <!-- Bottom Control Dock -->
+      <div class="hud-control-dock" aria-label="Game controls">
+        <div class="hud-control-chip hud-chip-move">
+          <span class="hud-key-group">
+            <kbd>WASD</kbd>
+            <span class="hud-key-or">/</span>
+            <kbd>ARROWS</kbd>
+          </span>
+          <span class="hud-control-name">MOVE</span>
+        </div>
+
+        <div id="hud-chip-absorb" class="hud-control-chip hud-chip-absorb">
+          <kbd class="hud-key-primary">SPACE</kbd>
+          <span class="hud-control-name">ABSORB</span>
+        </div>
+
+        <div id="hud-chip-release" class="hud-control-chip hud-chip-release">
+          <kbd class="hud-key-release">E</kbd>
+          <span class="hud-control-name">RELEASE</span>
+        </div>
       </div>
     </div>
 

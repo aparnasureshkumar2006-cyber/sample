@@ -149,6 +149,23 @@
   };
 
   /**
+   * Countdown timer duration in seconds per sector.
+   */
+  const LEVEL_TIME_LIMITS = {
+    1: 90,
+    2: 85,
+    3: 80,
+    4: 75,
+  };
+
+  function formatCountdown(seconds) {
+    const clamped = Math.max(0, Math.ceil(seconds));
+    const mins = Math.floor(clamped / 60);
+    const secs = clamped % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
+  /**
    * Deterministic projectile damage calculation for both player and enemy hits.
    */
   function calculateProjectileDamage(projectile, context = {}) {
@@ -3544,6 +3561,11 @@
       this.hudHpProgress = document.getElementById('hud-hp-progress');
       this.hudScorePill = document.getElementById('hud-score-pill');
       this.hudScoreValue = document.getElementById('hud-score-value');
+      this.hudTimerPill = document.getElementById('hud-timer-pill');
+      this.hudTimerValue = document.getElementById('hud-timer-value');
+      this.hudChipAbsorb = document.getElementById('hud-chip-absorb');
+      this.hudChipRelease = document.getElementById('hud-chip-release');
+      this.lastRenderedSecond = -1;
 
       this.resultModal = document.getElementById('result-modal');
       this.resultPanel = this.resultModal ? this.resultModal.querySelector('.result-panel') : null;
@@ -3637,7 +3659,7 @@
         this.selectedSummary.textContent = `READY // ${label}`;
       }
       if (this.hudLevelLabel) {
-        this.hudLevelLabel.textContent = label;
+        this.hudLevelLabel.textContent = `LEVEL ${level.code} · ${level.name}`;
       }
 
       if (this.callbacks && typeof this.callbacks.onLevelChange === 'function') {
@@ -3668,6 +3690,9 @@
       }
       if (this.hudEnergyPill) {
         this.hudEnergyPill.classList.toggle('is-full', isFull);
+      }
+      if (this.hudChipRelease) {
+        this.hudChipRelease.classList.toggle('is-ready', clamped > 0);
       }
       if (pulse && this.hudEnergyPill) {
         this.hudEnergyPill.classList.remove('is-charging');
@@ -3734,16 +3759,48 @@
       }
     }
 
-    showResult({ victory, score, absorbedCount, hpPercent }) {
+    updateTimer(remainingSeconds, force = false) {
+      const whole = Math.max(0, Math.ceil(remainingSeconds));
+      if (!force && whole === this.lastRenderedSecond) return;
+      this.lastRenderedSecond = whole;
+
+      if (this.hudTimerValue) {
+        this.hudTimerValue.textContent = formatCountdown(whole);
+      }
+      if (this.hudTimerPill) {
+        this.hudTimerPill.classList.toggle('is-warning', whole <= 20 && whole > 10);
+        this.hudTimerPill.classList.toggle('is-critical', whole <= 10);
+      }
+    }
+
+    updateControlStates(isAbsorbActive) {
+      if (this.hudChipAbsorb) {
+        this.hudChipAbsorb.classList.toggle('is-active', Boolean(isAbsorbActive));
+      }
+    }
+
+    showResult({ victory, score, absorbedCount, hpPercent, reason }) {
       if (!this.resultModal) return;
       if (this.resultPanel) {
         this.resultPanel.classList.toggle('is-defeat', !victory);
       }
       if (this.resultEyebrow) {
-        this.resultEyebrow.textContent = victory ? 'SECTOR REPORT // VICTORY' : 'CORE OFFLINE // DEFEAT';
+        if (victory) {
+          this.resultEyebrow.textContent = 'SECTOR REPORT // VICTORY';
+        } else if (reason === 'timeout') {
+          this.resultEyebrow.textContent = 'TIMER DEPLETED // DEFEAT';
+        } else {
+          this.resultEyebrow.textContent = 'CORE OFFLINE // DEFEAT';
+        }
       }
       if (this.resultTitle) {
-        this.resultTitle.textContent = victory ? 'SECTOR CLEARED' : 'SYSTEM BREACHED';
+        if (victory) {
+          this.resultTitle.textContent = 'SECTOR CLEARED';
+        } else if (reason === 'timeout') {
+          this.resultTitle.textContent = 'TIME EXPIRED';
+        } else {
+          this.resultTitle.textContent = 'SYSTEM BREACHED';
+        }
       }
       if (this.resultScoreValue) {
         this.resultScoreValue.textContent = String(Math.round(score)).padStart(4, '0');
@@ -3902,6 +3959,7 @@
         metrics: null,
         selectedLevel: LEVELS[1],
         score: 0,
+        timeRemaining: LEVEL_TIME_LIMITS[1],
         elapsedTime: 0,
         deltaTime: 0,
         lastTimestamp: 0,
@@ -3918,6 +3976,7 @@
         onStart: (level) => {
           this.state.selectedLevel = level;
           this.state.score = 0;
+          this.state.timeRemaining = LEVEL_TIME_LIMITS[level.id] || 90;
           this.state.mode = 'playing';
           this.damageFlashAlpha = 0;
           this.victoryDelayTimer = 0;
@@ -3929,6 +3988,8 @@
           this.menu.updateEnergy(0, this.player.getMaxEnergy(), 0, false);
           this.menu.updateHealth(this.player.getHp(), this.player.getMaxHp(), false);
           this.menu.updateScore(0, false);
+          this.menu.updateTimer(this.state.timeRemaining, true);
+          this.menu.updateControlStates(false);
           this.projectiles.clear();
           this.enemies.spawnForLevel(level.id, this.state.metrics);
           this.input.setEnabled(true);
@@ -3942,6 +4003,8 @@
           this.menu.updateEnergy(0, this.player.getMaxEnergy(), 0, false);
           this.menu.updateHealth(this.player.getHp(), this.player.getMaxHp(), false);
           this.menu.updateScore(0, false);
+          this.menu.updateTimer(LEVEL_TIME_LIMITS[this.state.selectedLevel.id] || 90, true);
+          this.menu.updateControlStates(false);
           this.projectiles.clear();
           this.enemies.clear();
           this.input.setEnabled(false);
@@ -4054,11 +4117,13 @@
       this.shakeTimer = Math.max(this.shakeTimer, duration);
     }
 
-    finishRound(victory) {
+    finishRound(victory, reason = '') {
       this.state.mode = 'ended';
       this.input.setEnabled(false);
+      this.menu.updateControlStates(false);
       this.menu.showResult({
         victory,
+        reason,
         score: this.state.score,
         absorbedCount: this.player.getAbsorbedCount(),
         hpPercent: this.player.getHealthRatio() * 100,
@@ -4146,9 +4211,18 @@
       }
 
       if (this.state.mode === 'playing') {
+        // Countdown timer for the current sector.
+        this.state.timeRemaining = Math.max(0, this.state.timeRemaining - dt);
+        this.menu.updateTimer(this.state.timeRemaining);
+        if (this.state.timeRemaining <= 0) {
+          this.finishRound(false, 'timeout');
+          return;
+        }
+
         const moveVector = this.input.getMovementVector();
         const isAbsorbHeld = this.input.isAbsorbHeld();
         this.player.update(dt, moveVector, this.state.metrics, isAbsorbHeld);
+        this.menu.updateControlStates(this.player.isShieldActive());
 
         if (this.input.consumeReleaseRequest()) {
           this.releasePlayerEnergy();

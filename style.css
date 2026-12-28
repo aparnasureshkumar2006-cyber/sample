@@ -651,9 +651,9 @@ body {
 }
 
 .hud-top-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
   gap: 12px;
   pointer-events: none;
 }
@@ -667,9 +667,109 @@ body {
 }
 
 .hud-left-group {
+  justify-self: start;
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
+}
+
+.hud-center-group {
+  justify-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.hud-right-group {
+  justify-self: end;
+  align-items: flex-start;
+}
+
+.hud-card {
+  width: 196px;
+}
+
+.hud-timer-card {
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 176px;
+  padding: 7px 20px 8px;
+  border-color: rgba(var(--accent-rgb), 0.52);
+  box-shadow: 0 0 22px rgba(var(--accent-rgb), 0.16),
+              inset 0 0 18px rgba(var(--accent-rgb), 0.06);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.hud-level-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.hud-level-text {
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: rgba(203, 213, 225, 0.85);
+  white-space: nowrap;
+}
+
+.hud-timer-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.hud-timer-icon {
+  color: var(--accent);
+  filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.7));
+}
+
+.hud-timer-value {
+  font-family: var(--font-display);
+  font-size: clamp(1.08rem, 2.2vw, 1.32rem);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  font-variant-numeric: tabular-nums;
+  color: #f0f9ff;
+  text-shadow: 0 0 14px rgba(var(--accent-rgb), 0.55);
+}
+
+.hud-timer-card.is-warning {
+  border-color: rgba(251, 191, 36, 0.82);
+  box-shadow: 0 0 22px rgba(251, 191, 36, 0.28);
+}
+
+.hud-timer-card.is-warning .hud-timer-icon,
+.hud-timer-card.is-warning .hud-timer-value {
+  color: #fde047;
+  text-shadow: 0 0 14px rgba(251, 191, 36, 0.65);
+}
+
+.hud-timer-card.is-critical {
+  border-color: rgba(248, 113, 113, 0.92);
+  box-shadow: 0 0 26px rgba(239, 68, 68, 0.45);
+  animation: timerPulse 0.9s ease-in-out infinite;
+}
+
+.hud-timer-card.is-critical .hud-timer-icon,
+.hud-timer-card.is-critical .hud-timer-value {
+  color: #fca5a5;
+  text-shadow: 0 0 16px rgba(239, 68, 68, 0.85);
+}
+
+@keyframes timerPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.72; }
+}
+
+.hud-score-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
 }
 
 .hud-stat-row {
@@ -858,36 +958,103 @@ body {
   margin-top: 4px;
 }
 
-.hud-control-hint {
+.hud-control-dock {
   align-self: center;
-  padding: 5px 14px;
-  font-family: var(--font-display);
-  font-size: 0.62rem;
-  font-weight: 500;
-  letter-spacing: 0.18em;
-  color: rgba(203, 213, 225, 0.72);
-  background: rgba(7, 13, 27, 0.54);
-  border: 1px solid rgba(var(--accent-rgb), 0.24);
-  border-radius: 999px;
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: none;
 }
 
-.hud-control-hint kbd {
-  font-family: var(--font-body);
-  font-size: 0.72rem;
+.hud-control-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-family: var(--font-display);
+  font-size: 0.6rem;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  padding: 0 5px;
-  color: var(--accent);
-  background: rgba(var(--accent-rgb), 0.12);
-  border: 1px solid rgba(var(--accent-rgb), 0.32);
+  letter-spacing: 0.16em;
+  color: rgba(203, 213, 225, 0.82);
+  background: rgba(6, 12, 26, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  clip-path: polygon(
+    6px 0%,
+    100% 0%,
+    100% calc(100% - 6px),
+    calc(100% - 6px) 100%,
+    0% 100%,
+    0% 6px
+  );
+  transition: border-color 0.18s ease, box-shadow 0.2s ease, background-color 0.18s ease, transform 0.15s ease;
+}
+
+.hud-key-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-key-or {
+  color: rgba(148, 163, 184, 0.5);
+  font-size: 0.65rem;
+}
+
+.hud-control-chip kbd {
+  font-family: var(--font-display);
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  padding: 2px 7px;
+  color: #e2e8f0;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.35);
   border-radius: 3px;
 }
 
-.hint-sep {
-  margin: 0 8px;
-  color: rgba(148, 163, 184, 0.5);
+.hud-chip-absorb {
+  border-color: rgba(var(--accent-rgb), 0.42);
+}
+
+.hud-chip-absorb .hud-key-primary {
+  color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.14);
+  border-color: rgba(var(--accent-rgb), 0.55);
+}
+
+.hud-chip-absorb.is-active {
+  transform: translateY(-2px);
+  background: rgba(var(--accent-rgb), 0.2);
+  border-color: rgba(224, 242, 254, 0.95);
+  box-shadow: 0 0 22px rgba(var(--accent-rgb), 0.55);
+}
+
+.hud-chip-release {
+  border-color: rgba(250, 204, 21, 0.32);
+}
+
+.hud-chip-release .hud-key-release {
+  color: #fde047;
+  background: rgba(250, 204, 21, 0.1);
+  border-color: rgba(250, 204, 21, 0.42);
+}
+
+.hud-chip-release.is-ready {
+  border-color: rgba(250, 204, 21, 0.78);
+  background: rgba(250, 204, 21, 0.12);
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.32);
+}
+
+.hud-chip-release.is-ready .hud-control-name {
+  color: #fef08a;
+}
+
+.hud-control-name {
+  color: rgba(226, 232, 240, 0.88);
 }
 
 .hud-energy {
@@ -1027,23 +1194,28 @@ body {
   white-space: nowrap;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .hud-top-row {
-    flex-wrap: wrap;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
   }
 
-  .hud-sector-pill {
+  .hud-center-group {
+    grid-column: 1 / -1;
+    order: -1;
+  }
+
+  .hud-card {
+    width: 158px;
+  }
+
+  .hud-timer-card {
+    min-width: 156px;
+    padding: 5px 14px 6px;
+  }
+
+  .hud-chip-move {
     display: none;
-  }
-
-  .hud-energy {
-    order: 3;
-    min-width: 164px;
-    margin: 0 auto;
-  }
-
-  .hud-health {
-    min-width: 140px;
   }
 }
 
