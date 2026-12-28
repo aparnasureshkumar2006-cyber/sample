@@ -685,6 +685,60 @@ body {
   border-radius: 3px;
 }
 
+.hint-sep {
+  margin: 0 8px;
+  color: rgba(148, 163, 184, 0.5);
+}
+
+.hud-energy {
+  gap: 8px;
+  padding: 7px 16px;
+  border-color: rgba(var(--accent-rgb), 0.62);
+  box-shadow: 0 0 18px rgba(var(--accent-rgb), 0.18);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.2s ease,
+              border-color 0.2s ease;
+}
+
+.hud-energy.is-charging {
+  transform: scale(1.09);
+  border-color: rgba(224, 242, 254, 0.95);
+  box-shadow: 0 0 28px rgba(var(--accent-rgb), 0.65),
+              inset 0 0 14px rgba(var(--accent-rgb), 0.32);
+}
+
+.hud-energy-icon {
+  color: var(--accent);
+  filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.85));
+}
+
+.hud-energy-label {
+  color: rgba(203, 213, 225, 0.8);
+  font-size: 0.62rem;
+  letter-spacing: 0.18em;
+}
+
+.hud-energy-value {
+  min-width: 1.4ch;
+  text-align: right;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #f0f9ff;
+  text-shadow: 0 0 12px rgba(var(--accent-rgb), 0.75);
+}
+
+@media (max-width: 560px) {
+  .hud-top-row {
+    flex-wrap: wrap;
+  }
+
+  .hud-energy {
+    order: 3;
+    width: auto;
+    margin: 0 auto;
+  }
+}
+
 .arena-hud.is-hidden {
   opacity: 0;
   transform: translateY(-10px);

@@ -195,6 +195,11 @@
       maxTiltRadians: 0.24,
       maxTrailParticles: 34,
       trailSpawnInterval: 0.022,
+      shieldRadius: 46,
+      shieldMinActiveTime: 0.25,
+      shieldDrainRate: 0.56,
+      shieldRechargeRate: 0.68,
+      shieldMinStartStamina: 0.22,
       showHitbox: false,
     },
     enemies: {
@@ -973,12 +978,20 @@
       );
     }
 
+    isAbsorbCode(code) {
+      return code === 'Space';
+    }
+
     handleKeyDown(event) {
       if (!this.isEnabled) return;
-      if (this.isMovementCode(event.code)) {
+      if (this.isMovementCode(event.code) || this.isAbsorbCode(event.code)) {
         event.preventDefault();
         this.keys.add(event.code);
       }
+    }
+
+    isAbsorbHeld() {
+      return this.isEnabled && this.keys.has('Space');
     }
 
     handleKeyUp(event) {
@@ -1049,11 +1062,60 @@
       this.trail = [];
       this.trailTimer = 0;
       this.hitFlash = 0;
+
+      // Energy absorption shield state.
+      this.energy = 0;
+      this.shieldRadius = CONFIG.player.shieldRadius;
+      this.shieldActive = false;
+      this.shieldBlend = 0;
+      this.shieldStamina = 1;
+      this.shieldMinTimer = 0;
+      this.absorbFlash = 0;
+      this.siphons = [];
+
       this.isInitialized = false;
     }
 
     triggerHitFeedback() {
       this.hitFlash = 1;
+    }
+
+    isShieldActive() {
+      return this.shieldActive;
+    }
+
+    getEnergy() {
+      return this.energy;
+    }
+
+    /**
+     * Checks whether a projectile circle intersects the active absorption shield.
+     * Strictly returns false when the shield is inactive.
+     */
+    isInAbsorbRange(cx, cy, cr) {
+      if (!this.shieldActive) return false;
+      const dx = this.x - cx;
+      const dy = this.y - cy;
+      const combined = this.shieldRadius + cr;
+      return dx * dx + dy * dy <= combined * combined;
+    }
+
+    /**
+     * Absorbs a projectile, increments stored energy, and spawns a siphon arc
+     * pulling the captured energy straight into the player's core.
+     */
+    absorbProjectile(projectile) {
+      this.energy += 1;
+      this.absorbFlash = 1;
+      this.siphons.push({
+        startX: projectile.x,
+        startY: projectile.y,
+        life: 0.24,
+        maxLife: 0.24,
+        size: Math.max(4, projectile.radius * 0.9),
+        colorRgb: [...projectile.secondaryRgb],
+      });
+      return this.energy;
     }
 
     setTheme(accentKey) {
@@ -1075,6 +1137,13 @@
       this.speedRatio = 0;
       this.moveBlend = 0;
       this.hitFlash = 0;
+      this.energy = 0;
+      this.shieldActive = false;
+      this.shieldBlend = 0;
+      this.shieldStamina = 1;
+      this.shieldMinTimer = 0;
+      this.absorbFlash = 0;
+      this.siphons.length = 0;
       this.trail.length = 0;
       this.clampToArena(metrics);
       this.isInitialized = true;
@@ -1084,7 +1153,7 @@
       clampCircleToArena(this, CONFIG.player.wallMargin, metrics);
     }
 
-    update(dt, inputVector, metrics) {
+    update(dt, inputVector, metrics, isAbsorbHeld = false) {
       const cfg = CONFIG.player;
       this.animTime += dt;
 
@@ -1157,7 +1226,47 @@
         this.hitFlash = Math.max(0, this.hitFlash - dt * 4.2);
       }
 
+      this.updateShield(dt, isAbsorbHeld);
       this.updateTrail(dt, speed);
+    }
+
+    updateShield(dt, isAbsorbHeld) {
+      const cfg = CONFIG.player;
+
+      if (this.shieldMinTimer > 0) {
+        this.shieldMinTimer = Math.max(0, this.shieldMinTimer - dt);
+      }
+
+      if (!this.shieldActive) {
+        if (isAbsorbHeld && this.shieldStamina >= cfg.shieldMinStartStamina) {
+          this.shieldActive = true;
+          this.shieldMinTimer = cfg.shieldMinActiveTime;
+        } else {
+          this.shieldStamina = Math.min(1, this.shieldStamina + cfg.shieldRechargeRate * dt);
+        }
+      } else {
+        this.shieldStamina = Math.max(0, this.shieldStamina - cfg.shieldDrainRate * dt);
+        const exhausted = this.shieldStamina <= 0;
+        const releasedAfterMin = !isAbsorbHeld && this.shieldMinTimer <= 0;
+        if (exhausted || releasedAfterMin) {
+          this.shieldActive = false;
+        }
+      }
+
+      const targetBlend = this.shieldActive ? 1 : 0;
+      this.shieldBlend = lerp(this.shieldBlend, targetBlend, Math.min(1, dt * (this.shieldActive ? 18 : 11)));
+
+      if (this.absorbFlash > 0) {
+        this.absorbFlash = Math.max(0, this.absorbFlash - dt * 3.8);
+      }
+
+      for (let i = this.siphons.length - 1; i >= 0; i -= 1) {
+        const s = this.siphons[i];
+        s.life -= dt;
+        if (s.life <= 0) {
+          this.siphons.splice(i, 1);
+        }
+      }
     }
 
     updateTrail(dt, speed) {
@@ -1314,6 +1423,10 @@
 
       ctx.restore();
 
+      // 4b. Glowing energy absorption shield & inward siphon streaks.
+      this.drawAbsorptionShield(ctx, corePulse);
+      this.drawEnergySiphons(ctx);
+
       // Brief impact feedback ripple when struck by an enemy projectile.
       if (this.hitFlash > 0) {
         ctx.save();
@@ -1347,6 +1460,144 @@
         ctx.fill();
         ctx.restore();
       }
+    }
+
+    drawAbsorptionShield(ctx, corePulse) {
+      if (this.shieldBlend <= 0.01) return;
+
+      const b = this.shieldBlend;
+      const flash = this.absorbFlash;
+      const radius = this.shieldRadius * (0.72 + 0.28 * b) + flash * 5;
+      const shimmer = 0.85 + 0.15 * Math.sin(this.animTime * 14);
+
+      ctx.save();
+      ctx.translate(this.x, this.y);
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Translucent radial energy dome field.
+      const domeGrad = ctx.createRadialGradient(0, 0, this.radius * 0.35, 0, 0, radius);
+      domeGrad.addColorStop(0, rgba(this.primaryRgb, (0.04 + flash * 0.22) * b));
+      domeGrad.addColorStop(0.68, rgba(this.primaryRgb, (0.14 + flash * 0.2) * b));
+      domeGrad.addColorStop(1, rgba(this.secondaryRgb, (0.42 + flash * 0.38) * b));
+      ctx.fillStyle = domeGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Inward pulsing absorption ripple ring.
+      const ripplePhase = (this.animTime * 2.6) % 1;
+      const rippleR = radius * (1 - ripplePhase * 0.62);
+      const rippleAlpha = Math.sin(ripplePhase * Math.PI) * 0.42 * b;
+      ctx.strokeStyle = rgba([224, 242, 254], rippleAlpha);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, rippleR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Rotating hexagonal inner lattice arcs for sci-fi texture.
+      ctx.save();
+      ctx.rotate(this.animTime * 1.4);
+      ctx.strokeStyle = rgba(this.primaryRgb, (0.38 + flash * 0.35) * b);
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i += 1) {
+        const a = (i * Math.PI * 2) / 6;
+        const rInner = radius * 0.86;
+        const px = Math.cos(a) * rInner;
+        const py = Math.sin(a) * rInner;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+
+      // Main glowing perimeter barrier.
+      ctx.shadowColor = rgba(this.primaryRgb, 0.95);
+      ctx.shadowBlur = 16 + flash * 16;
+      ctx.strokeStyle = rgba([224, 242, 254], (0.68 + flash * 0.3) * b * shimmer);
+      ctx.lineWidth = 2.2 + flash * 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Counter-rotating energized outer brackets.
+      const outerRot = -this.animTime * 2.4;
+      ctx.strokeStyle = rgba(this.secondaryRgb, 0.82 * b * corePulse);
+      ctx.lineWidth = 2.6;
+      for (let i = 0; i < 3; i += 1) {
+        const start = outerRot + (i * Math.PI * 2) / 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius + 4.5, start, start + 0.58);
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0;
+
+      // Subtle shield stamina gauge wrapping around the outer rim.
+      if (this.shieldStamina < 0.995) {
+        const arcSpan = Math.PI * 2 * this.shieldStamina;
+        const startAngle = -Math.PI * 0.5;
+        ctx.strokeStyle = rgba(
+          this.shieldStamina > 0.25 ? this.primaryRgb : [251, 146, 60],
+          0.72 * b
+        );
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius + 9, startAngle, startAngle + arcSpan);
+        ctx.stroke();
+      }
+
+      // Flash bloom at center core upon absorption.
+      if (flash > 0) {
+        const coreBloom = ctx.createRadialGradient(0, 0, 1, 0, 0, this.radius * 1.45);
+        coreBloom.addColorStop(0, rgba([255, 255, 255], flash * 0.72));
+        coreBloom.addColorStop(0.5, rgba(this.primaryRgb, flash * 0.4));
+        coreBloom.addColorStop(1, rgba(this.primaryRgb, 0));
+        ctx.fillStyle = coreBloom;
+        ctx.beginPath();
+        ctx.arc(0, 0, this.radius * 1.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    drawEnergySiphons(ctx) {
+      if (this.siphons.length === 0) return;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineCap = 'round';
+
+      for (let i = 0; i < this.siphons.length; i += 1) {
+        const s = this.siphons[i];
+        const t = 1 - Math.max(0, s.life / s.maxLife);
+        const eased = t * t * (3 - 2 * t);
+        const headX = lerp(s.startX, this.x, eased);
+        const headY = lerp(s.startY, this.y, eased);
+        const alpha = 1 - t * 0.85;
+
+        // Glowing beam pulling into the player core.
+        const grad = ctx.createLinearGradient(s.startX, s.startY, this.x, this.y);
+        grad.addColorStop(0, rgba(s.colorRgb, 0));
+        grad.addColorStop(0.6, rgba(this.primaryRgb, alpha * 0.85));
+        grad.addColorStop(1, rgba([240, 249, 255], alpha));
+
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 3.2 * (1 - t * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(s.startX, s.startY);
+        ctx.lineTo(headX, headY);
+        ctx.stroke();
+
+        // Traveling absorbed energy orb.
+        ctx.fillStyle = rgba([240, 249, 255], alpha);
+        ctx.beginPath();
+        ctx.arc(headX, headY, s.size * (1 - t * 0.45), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
     }
 
     drawTrail(ctx) {
@@ -2430,6 +2681,46 @@
       this.projectiles = [];
       this.sparks = [];
       this.rings = [];
+      this.popups = [];
+    }
+
+    spawnPopup(x, y, text, colorRgb) {
+      this.popups.push({
+        x,
+        y,
+        vy: -56,
+        text,
+        life: 0.65,
+        maxLife: 0.65,
+        colorRgb,
+      });
+    }
+
+    spawnImplosionBurst(x, y, targetX, targetY, count, colorRgb) {
+      for (let i = 0; i < count; i += 1) {
+        if (this.sparks.length >= CONFIG.projectiles.maxEffects) {
+          this.sparks.shift();
+        }
+        const angle = Math.random() * Math.PI * 2;
+        const offset = 10 + Math.random() * 14;
+        const sx = x + Math.cos(angle) * offset;
+        const sy = y + Math.sin(angle) * offset;
+        const dx = targetX - sx;
+        const dy = targetY - sy;
+        const len = Math.hypot(dx, dy) || 1;
+        const speed = 130 + Math.random() * 140;
+        const life = 0.22 + Math.random() * 0.14;
+        this.sparks.push({
+          x: sx,
+          y: sy,
+          vx: (dx / len) * speed,
+          vy: (dy / len) * speed,
+          life,
+          maxLife: life,
+          size: 2 + Math.random() * 2,
+          colorRgb,
+        });
+      }
     }
 
     spawn(options) {
@@ -2490,6 +2781,7 @@
       this.projectiles.length = 0;
       this.sparks.length = 0;
       this.rings.length = 0;
+      this.popups.length = 0;
     }
 
     update(dt, player, metrics) {
@@ -2507,8 +2799,21 @@
         const p = this.projectiles[i];
         p.update(dt, metrics, onWallBounce, onExpire);
 
-        // Accurate circle-to-circle collision check against the player.
-        if (p.isAlive && player && player.intersectsCircle(p.x, p.y, p.radius)) {
+        // Priority 1: Absorb incoming projectile ONLY while the energy shield is active.
+        if (p.isAlive && player && player.isShieldActive() && player.isInAbsorbRange(p.x, p.y, p.radius)) {
+          p.isAlive = false;
+          const totalEnergy = player.absorbProjectile(p);
+          const absorbColor = player.primaryRgb;
+
+          this.spawnRing(p.x, p.y, p.radius * 0.8, p.radius * 4.8, 0.3, absorbColor);
+          this.spawnImplosionBurst(p.x, p.y, player.x, player.y, 9, absorbColor);
+          this.spawnPopup(p.x, p.y - 10, '+1', absorbColor);
+
+          if (typeof this.callbacks.onProjectileAbsorbed === 'function') {
+            this.callbacks.onProjectileAbsorbed(p, totalEnergy);
+          }
+        } else if (p.isAlive && player && player.intersectsCircle(p.x, p.y, p.radius)) {
+          // Priority 2: Direct unshielded collision against the player robot.
           p.isAlive = false;
           this.spawnRing(p.x, p.y, p.radius, p.radius * 4.4, 0.28, p.secondaryRgb);
           this.spawnBurst(p.x, p.y, 10, -p.dirX, -p.dirY, 1.4, p.primaryRgb, 175);
@@ -2521,6 +2826,17 @@
 
         if (!p.isAlive) {
           this.projectiles.splice(i, 1);
+        }
+      }
+
+      // Update floating absorption energy popups.
+      for (let i = this.popups.length - 1; i >= 0; i -= 1) {
+        const pop = this.popups[i];
+        pop.life -= dt;
+        pop.y += pop.vy * dt;
+        pop.vy *= Math.pow(0.25, dt);
+        if (pop.life <= 0) {
+          this.popups.splice(i, 1);
         }
       }
 
@@ -2579,6 +2895,24 @@
           ctx.beginPath();
           ctx.arc(s.x, s.y, s.size * alpha, 0, Math.PI * 2);
           ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Floating "+1" energy popups from absorbed projectiles.
+      if (this.popups.length > 0) {
+        ctx.save();
+        ctx.font = '800 14px "Orbitron", "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (let i = 0; i < this.popups.length; i += 1) {
+          const pop = this.popups[i];
+          const alpha = Math.max(0, pop.life / pop.maxLife);
+          ctx.globalAlpha = alpha;
+          ctx.shadowColor = rgba(pop.colorRgb, 0.95);
+          ctx.shadowBlur = 10;
+          ctx.fillStyle = '#f0f9ff';
+          ctx.fillText(pop.text, pop.x, pop.y);
         }
         ctx.restore();
       }
@@ -2663,6 +2997,9 @@
       this.levelCards = Array.from(document.querySelectorAll('.level-card'));
       this.selectedSummary = document.getElementById('selected-summary');
       this.hudLevelLabel = document.getElementById('hud-level-label');
+      this.hudEnergyPill = document.getElementById('hud-energy-pill');
+      this.hudEnergyValue = document.getElementById('hud-energy-value');
+      this.energyPulseTimer = null;
 
       this.modal = document.getElementById('instructions-modal');
       this.closeModalBtn = document.getElementById('close-instructions-btn');
@@ -2733,6 +3070,22 @@
 
       if (this.callbacks && typeof this.callbacks.onLevelChange === 'function') {
         this.callbacks.onLevelChange(level);
+      }
+    }
+
+    updateEnergy(count, pulse = false) {
+      if (this.hudEnergyValue) {
+        this.hudEnergyValue.textContent = String(count);
+      }
+      if (pulse && this.hudEnergyPill) {
+        this.hudEnergyPill.classList.remove('is-charging');
+        // Force reflow so rapid consecutive absorptions re-trigger the pop pulse.
+        void this.hudEnergyPill.offsetWidth;
+        this.hudEnergyPill.classList.add('is-charging');
+        window.clearTimeout(this.energyPulseTimer);
+        this.energyPulseTimer = window.setTimeout(() => {
+          this.hudEnergyPill.classList.remove('is-charging');
+        }, 180);
       }
     }
 
@@ -2830,8 +3183,11 @@
       this.player = new Player();
       this.enemies = new EnemyManager();
       this.projectiles = new ProjectileManager({
+        onProjectileAbsorbed: (_projectile, totalEnergy) => {
+          this.menu.updateEnergy(totalEnergy, true);
+        },
         onPlayerHit: () => {
-          // Future shield / health / absorb mechanic hooks in here.
+          // Future shield / health / game-over mechanic hooks in here.
         },
       });
 
@@ -2860,12 +3216,14 @@
           this.state.mode = 'playing';
           this.player.setTheme(level.accent);
           this.player.spawnAtDefault(this.state.metrics);
+          this.menu.updateEnergy(0, false);
           this.projectiles.clear();
           this.enemies.spawnForLevel(level.id, this.state.metrics);
           this.input.setEnabled(true);
         },
         onReturnToMenu: () => {
           this.state.mode = 'menu';
+          this.menu.updateEnergy(0, false);
           this.projectiles.clear();
           this.enemies.clear();
           this.input.setEnabled(false);
@@ -2978,7 +3336,8 @@
 
       if (this.state.mode === 'playing') {
         const moveVector = this.input.getMovementVector();
-        this.player.update(dt, moveVector, this.state.metrics);
+        const isAbsorbHeld = this.input.isAbsorbHeld();
+        this.player.update(dt, moveVector, this.state.metrics, isAbsorbHeld);
         this.enemies.update(dt, this.player, this.state.metrics, this.projectiles);
         this.projectiles.update(dt, this.player, this.state.metrics);
       }

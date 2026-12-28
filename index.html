@@ -141,13 +141,24 @@
           <span class="status-dot" aria-hidden="true"></span>
           <span id="hud-level-label">SECTOR 01 — INITIATION</span>
         </div>
+
+        <div id="hud-energy-pill" class="hud-pill hud-energy" aria-live="polite" aria-label="Stored energy">
+          <svg class="hud-energy-icon" viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true">
+            <polygon points="13 2 3 14 11 14 10 22 21 10 13 10 13 2"/>
+          </svg>
+          <span class="hud-energy-label">ENERGY</span>
+          <span id="hud-energy-value" class="hud-energy-value">0</span>
+        </div>
+
         <button id="back-menu-btn" class="hud-menu-btn" type="button">
           <span>MENU</span>
           <kbd>ESC</kbd>
         </button>
       </div>
-      <div class="hud-control-hint" aria-label="Movement controls">
+      <div class="hud-control-hint" aria-label="Game controls">
         <span><kbd>WASD</kbd> / <kbd>ARROWS</kbd> MOVE</span>
+        <span class="hint-sep" aria-hidden="true">·</span>
+        <span><kbd>SPACE</kbd> ABSORB</span>
       </div>
     </div>
 
