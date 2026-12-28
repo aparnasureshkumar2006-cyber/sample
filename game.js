@@ -27,7 +27,7 @@
    * Sector definitions displayed on the main menu.
    */
   const LEVELS = {
-    1: { id: 1, code: '01', name: 'INITIATION', accent: 'cyan' },
+    1: { id: 1, code: '01', name: 'ABSORPTION TRAINING', accent: 'cyan', isTraining: true },
     2: { id: 2, code: '02', name: 'VELOCITY', accent: 'blue' },
     3: { id: 3, code: '03', name: 'OVERLOAD', accent: 'violet' },
     4: { id: 4, code: '04', name: 'SINGULARITY', accent: 'magenta' },
@@ -123,19 +123,40 @@
 
   /**
    * Scales enemy fire intervals cleanly across sectors 1–4.
+   * Level 1 (Absorption Training) fires gently so players can learn comfortably.
    */
   const LEVEL_FIRE_RATE_MULTIPLIER = {
-    1: 1.0,
+    1: 1.38,
     2: 0.9,
     3: 0.82,
     4: 0.74,
   };
 
   /**
+   * Scales enemy projectile speeds per sector (slow, easy-to-read shots in training).
+   */
+  const LEVEL_PROJECTILE_SPEED_MULTIPLIER = {
+    1: 0.56,
+    2: 0.95,
+    3: 1.05,
+    4: 1.15,
+  };
+
+  /**
+   * Caps enemy projectile wall bounces per sector (low-hazard arena in Level 1).
+   */
+  const LEVEL_PROJECTILE_MAX_BOUNCES = {
+    1: 1,
+    2: 2,
+    3: 2,
+    4: 2,
+  };
+
+  /**
    * Scales enemy projectile damage and score rewards per sector tier.
    */
   const LEVEL_DAMAGE_MULTIPLIER = {
-    1: 1.0,
+    1: 0.55,
     2: 1.1,
     3: 1.2,
     4: 1.3,
@@ -150,9 +171,10 @@
 
   /**
    * Countdown timer duration in seconds per sector.
+   * Level 1 gives players plenty of relaxed time to master Absorb & Release.
    */
   const LEVEL_TIME_LIMITS = {
-    1: 90,
+    1: 150,
     2: 85,
     3: 80,
     4: 75,
@@ -184,9 +206,8 @@
    */
   const LEVEL_FORMATIONS = {
     1: [
-      { type: 'drone', rx: 0.24, ry: 0.28 },
-      { type: 'warden', rx: 0.5, ry: 0.2 },
-      { type: 'drone', rx: 0.76, ry: 0.28 },
+      { type: 'drone', rx: 0.34, ry: 0.25 },
+      { type: 'drone', rx: 0.66, ry: 0.25 },
     ],
     2: [
       { type: 'viper', rx: 0.18, ry: 0.34 },
@@ -2178,8 +2199,11 @@
       this.hitFlash = 0;
       this.recoil = 0;
 
-      // Weapon cooldown & telegraph charge state.
+      // Weapon cooldown, telegraph charge & per-level tuning multipliers.
       this.fireRateScale = 1;
+      this.projectileSpeedScale = 1;
+      this.projectileMaxBounces = spec.weapon.maxBounces;
+      this.chargeTimeScale = 1;
       this.fireTimer = spec.weapon.fireCooldown * (0.55 + spawnIndex * 0.22);
       this.chargeProgress = 0;
     }
@@ -2187,6 +2211,16 @@
     setFireRateScale(scale) {
       this.fireRateScale = scale;
       this.fireTimer = Math.min(this.fireTimer, this.spec.weapon.fireCooldown * scale * 0.95);
+    }
+
+    setLevelCombatProfile({ fireRateScale = 1, projectileSpeedScale = 1, maxBounces = null, chargeTimeScale = 1 }) {
+      this.fireRateScale = fireRateScale;
+      this.projectileSpeedScale = projectileSpeedScale;
+      this.chargeTimeScale = chargeTimeScale;
+      if (typeof maxBounces === 'number') {
+        this.projectileMaxBounces = maxBounces;
+      }
+      this.fireTimer = this.spec.weapon.fireCooldown * fireRateScale * (0.45 + this.animPhase * 0.16);
     }
 
     setAnchorFromMetrics(metrics) {
@@ -2328,10 +2362,11 @@
       // 5. Weapon charging telegraph & firing toward the player.
       if (player && projectileManager && this.spawnProgress >= 1) {
         const w = this.spec.weapon;
+        const chargeTime = w.chargeTime * this.chargeTimeScale;
         this.fireTimer -= dt;
 
-        if (this.fireTimer <= w.chargeTime && this.fireTimer > 0) {
-          this.chargeProgress = 1 - this.fireTimer / w.chargeTime;
+        if (this.fireTimer <= chargeTime && this.fireTimer > 0) {
+          this.chargeProgress = 1 - this.fireTimer / chargeTime;
         } else if (this.fireTimer <= 0) {
           this.fireAtPlayer(player, projectileManager);
           const jitter = 0.88 + Math.random() * 0.24;
@@ -2375,10 +2410,10 @@
           y: muzzleY,
           dirX,
           dirY,
-          speed: w.projectileSpeed,
+          speed: w.projectileSpeed * this.projectileSpeedScale,
           radius: w.projectileRadius,
           damage: w.damage,
-          maxBounces: w.maxBounces,
+          maxBounces: this.projectileMaxBounces,
           lifetime: w.lifetime,
           ownerType: this.type,
           primaryRgb: this.spec.primaryRgb,
@@ -3404,6 +3439,32 @@
       this.destructions = [];
     }
 
+    spawnForLevel(levelId, metrics) {
+      this.enemies = [];
+      this.destructions = [];
+      if (!metrics) return;
+
+      const formation = LEVEL_FORMATIONS[levelId] || LEVEL_FORMATIONS[1];
+      const fireRateScale = LEVEL_FIRE_RATE_MULTIPLIER[levelId] || 1.0;
+      const projectileSpeedScale = LEVEL_PROJECTILE_SPEED_MULTIPLIER[levelId] || 1.0;
+      const maxBounces = LEVEL_PROJECTILE_MAX_BOUNCES[levelId] !== undefined
+        ? LEVEL_PROJECTILE_MAX_BOUNCES[levelId]
+        : 2;
+      const chargeTimeScale = levelId === 1 ? 1.65 : 1.0;
+
+      for (let i = 0; i < formation.length; i += 1) {
+        const slot = formation[i];
+        const enemy = new Enemy(slot.type, slot.rx, slot.ry, i, metrics);
+        enemy.setLevelCombatProfile({
+          fireRateScale,
+          projectileSpeedScale,
+          maxBounces,
+          chargeTimeScale,
+        });
+        this.enemies.push(enemy);
+      }
+    }
+
     spawnDestruction(enemy) {
       const shardCount = enemy.type === 'warden' ? 12 : enemy.type === 'drone' ? 9 : 7;
       const shards = [];
@@ -3565,7 +3626,11 @@
       this.hudTimerValue = document.getElementById('hud-timer-value');
       this.hudChipAbsorb = document.getElementById('hud-chip-absorb');
       this.hudChipRelease = document.getElementById('hud-chip-release');
+      this.hudTutorialBanner = document.getElementById('hud-tutorial-banner');
+      this.hudTutorialStep = document.getElementById('hud-tutorial-step');
+      this.hudTutorialText = document.getElementById('hud-tutorial-text');
       this.lastRenderedSecond = -1;
+      this.lastTutorialKey = '';
 
       this.resultModal = document.getElementById('result-modal');
       this.resultPanel = this.resultModal ? this.resultModal.querySelector('.result-panel') : null;
@@ -3779,6 +3844,32 @@
       }
     }
 
+    updateTutorial(state) {
+      if (!this.hudTutorialBanner) return;
+      if (!state || !state.visible) {
+        this.hudTutorialBanner.classList.add('is-hidden');
+        this.lastTutorialKey = '';
+        return;
+      }
+
+      const key = `${state.step}:${state.message}:${state.complete ? 1 : 0}`;
+      this.hudTutorialBanner.classList.remove('is-hidden');
+      this.hudTutorialBanner.classList.toggle('is-complete', Boolean(state.complete));
+
+      if (key !== this.lastTutorialKey) {
+        this.lastTutorialKey = key;
+        if (this.hudTutorialStep) {
+          this.hudTutorialStep.textContent = state.step;
+        }
+        if (this.hudTutorialText) {
+          this.hudTutorialText.innerHTML = state.message;
+        }
+        this.hudTutorialBanner.classList.remove('is-pulse');
+        void this.hudTutorialBanner.offsetWidth;
+        this.hudTutorialBanner.classList.add('is-pulse');
+      }
+    }
+
     showResult({ victory, score, absorbedCount, hpPercent, reason }) {
       if (!this.resultModal) return;
       if (this.resultPanel) {
@@ -3918,6 +4009,10 @@
       this.projectiles = new ProjectileManager({
         onProjectileAbsorbed: (_projectile, result) => {
           this.menu.updateEnergy(result.energy, result.maxEnergy, result.absorbedCount, true);
+          if (this.tutorial.active) {
+            this.tutorial.hasAbsorbed = true;
+            this.refreshTutorialPrompt();
+          }
         },
         onEnemyDestroyed: (enemy) => {
           const mult = LEVEL_SCORE_MULTIPLIER[this.state.selectedLevel.id] || 1.0;
@@ -3926,6 +4021,9 @@
           this.menu.updateScore(this.state.score, true);
           this.projectiles.spawnPopup(enemy.x, enemy.y - enemy.radius - 26, `+${reward}`, [253, 224, 71]);
           this.triggerScreenShake(7.5, 0.24);
+          if (this.tutorial.active) {
+            this.refreshTutorialPrompt();
+          }
         },
         onPlayerHit: (_projectile, hitResult) => {
           this.damageFlashAlpha = 0.42;
@@ -3950,6 +4048,11 @@
       this.shakeIntensity = 0;
       this.damageFlashAlpha = 0;
       this.victoryDelayTimer = 0;
+      this.tutorial = {
+        active: false,
+        hasAbsorbed: false,
+        hasReleased: false,
+      };
 
       this.state = {
         width: 0,
@@ -3990,8 +4093,14 @@
           this.menu.updateScore(0, false);
           this.menu.updateTimer(this.state.timeRemaining, true);
           this.menu.updateControlStates(false);
+          this.tutorial = {
+            active: Boolean(level.isTraining),
+            hasAbsorbed: false,
+            hasReleased: false,
+          };
           this.projectiles.clear();
           this.enemies.spawnForLevel(level.id, this.state.metrics);
+          this.refreshTutorialPrompt();
           this.input.setEnabled(true);
         },
         onReturnToMenu: () => {
@@ -4000,6 +4109,8 @@
           this.victoryDelayTimer = 0;
           this.shakeTimer = 0;
           this.shakeIntensity = 0;
+          this.tutorial.active = false;
+          this.menu.updateTutorial({ visible: false });
           this.menu.updateEnergy(0, this.player.getMaxEnergy(), 0, false);
           this.menu.updateHealth(this.player.getHp(), this.player.getMaxHp(), false);
           this.menu.updateScore(0, false);
@@ -4117,10 +4228,52 @@
       this.shakeTimer = Math.max(this.shakeTimer, duration);
     }
 
+    refreshTutorialPrompt() {
+      if (!this.tutorial.active || this.state.mode !== 'playing') {
+        this.menu.updateTutorial({ visible: false });
+        return;
+      }
+
+      const aliveCount = this.enemies.getEnemies().filter((e) => e.isAlive).length;
+      if (aliveCount === 0) {
+        this.menu.updateTutorial({
+          visible: true,
+          step: 'COMPLETE',
+          message: 'Training complete! Ready for higher sectors',
+          complete: true,
+        });
+        return;
+      }
+
+      if (!this.tutorial.hasAbsorbed) {
+        this.menu.updateTutorial({
+          visible: true,
+          step: 'STEP 1/3',
+          message: 'Hold <kbd>SPACE</kbd> as slow shots arrive to absorb energy',
+        });
+      } else if (!this.tutorial.hasReleased && this.player.getEnergy() > 0) {
+        this.menu.updateTutorial({
+          visible: true,
+          step: 'STEP 2/3',
+          message: 'Energy stored! Press <kbd>E</kbd> to release &amp; hit enemies',
+        });
+      } else {
+        const label = aliveCount === 1 ? '1 drone left' : `${aliveCount} drones left`;
+        this.menu.updateTutorial({
+          visible: true,
+          step: 'STEP 3/3',
+          message: `Absorb (<kbd>SPACE</kbd>) &amp; release (<kbd>E</kbd>) to defeat enemies — ${label}`,
+        });
+      }
+    }
+
     finishRound(victory, reason = '') {
       this.state.mode = 'ended';
       this.input.setEnabled(false);
       this.menu.updateControlStates(false);
+      if (!victory) {
+        this.menu.updateTutorial({ visible: false });
+      }
       this.menu.showResult({
         victory,
         reason,
@@ -4142,6 +4295,10 @@
       }
 
       this.menu.updateEnergy(release.energy, release.maxEnergy, release.absorbedCount, true);
+      if (this.tutorial.active) {
+        this.tutorial.hasReleased = true;
+        this.refreshTutorialPrompt();
+      }
 
       // Sort living enemies nearest-first so every projectile locks onto nearby threats.
       const targets = this.enemies

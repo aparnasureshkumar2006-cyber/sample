@@ -591,13 +591,11 @@ body {
 .level-name {
   position: relative;
   font-family: var(--font-display);
-  font-size: clamp(0.68rem, 1.25vw, 0.78rem);
+  font-size: clamp(0.62rem, 1.15vw, 0.72rem);
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.09em;
+  line-height: 1.25;
   color: #e2e8f0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   width: 100%;
 }
 
@@ -758,6 +756,88 @@ body {
 .hud-timer-card.is-critical .hud-timer-value {
   color: #fca5a5;
   text-shadow: 0 0 16px rgba(239, 68, 68, 0.85);
+}
+
+.hud-tutorial-banner {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(90vw, 520px);
+  padding: 7px 14px;
+  font-family: var(--font-display);
+  font-size: clamp(0.6rem, 1.35vw, 0.7rem);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #e0f2fe;
+  background: rgba(6, 15, 32, 0.84);
+  border: 1px solid rgba(var(--accent-rgb), 0.58);
+  box-shadow: 0 0 22px rgba(var(--accent-rgb), 0.24),
+              inset 0 0 12px rgba(var(--accent-rgb), 0.1);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  clip-path: polygon(
+    7px 0%,
+    100% 0%,
+    100% calc(100% - 7px),
+    calc(100% - 7px) 100%,
+    0% 100%,
+    0% 7px
+  );
+  transition: opacity 0.28s ease, transform 0.28s ease, border-color 0.25s ease;
+}
+
+.hud-tutorial-banner.is-hidden {
+  opacity: 0;
+  transform: translateY(-6px);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.hud-tutorial-banner.is-pulse {
+  animation: tutorialPop 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes tutorialPop {
+  0% { transform: scale(0.95); filter: brightness(1.3); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+
+.hud-tutorial-banner.is-complete {
+  border-color: rgba(52, 211, 153, 0.88);
+  box-shadow: 0 0 26px rgba(16, 185, 129, 0.42);
+}
+
+.hud-tutorial-step {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  font-size: 0.54rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #031018;
+  background: var(--accent);
+  border-radius: 3px;
+}
+
+.hud-tutorial-banner.is-complete .hud-tutorial-step {
+  background: #34d399;
+}
+
+.hud-tutorial-text {
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+
+.hud-tutorial-text kbd {
+  font-family: var(--font-display);
+  font-size: 0.6rem;
+  font-weight: 800;
+  padding: 1px 6px;
+  margin: 0 2px;
+  color: #fef08a;
+  background: rgba(250, 204, 21, 0.16);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  border-radius: 3px;
 }
 
 @keyframes timerPulse {
